@@ -1,157 +1,227 @@
 SERVICE - SYSCALL DISPATCHER
 File: kernel/service.asm
-Author: arfy slowy
 
 OVERVIEW
-Interrupt handler for IDT vector 0x40 (KERNEL_SERVICE) — the kernel's
-sole syscall gate. Dispatches based on AL (service class) then AX
-(function ID). Propagates error status back to the caller by copying
-the current flags (after an optional STC on the error path) into the
-interrupted frame's saved EFLAGS, so the caller can test CF/ZF right
-after INT 0x40.
+kernel_service is the IDT handler for vector 0x40 (KERNEL_SERVICE),
+the only syscall gate. Software calls it with INT 0x40. The low byte
+of AX selects the class and AX selects the function. Unknown classes
+or function IDs go to kernel_service.error and return with CF = 1.
 
-SERVICE IDS (from kernel/header/service.asm)
+SERVICE IDS (kernel/header/service.asm)
 
-KERNEL_SERVICE                    equ 0x40   (interrupt vector)
+KERNEL_SERVICE equ 0x40
 
-KERNEL_SERVICE_PROCESS            equ 0x0000
-  KERNEL_SERVICE_PROCESS_exit              0x0000  (exit current task)
-  KERNEL_SERVICE_PROCESS_run               0x0100  (exec a program file)
-  KERNEL_SERVICE_PROCESS_check             0x0200  (check PID exists)
-  KERNEL_SERVICE_PROCESS_memory_alloc      0x0300  (allocate process memory)
-  KERNEL_SERVICE_PROCESS_ipc_receive       0x0400  (wait for IPC message)
-  KERNEL_SERVICE_PROCESS_pid               0x0500  (own PID)
-  KERNEL_SERVICE_PROCESS_ipc_send          0x0600  (send IPC message)
-  KERNEL_SERVICE_PROCESS_ipc_send_to_parent 0x0700 (send IPC to parent)
-  KERNEL_SERVICE_PROCESS_stream_out        0x0800  (set output pipe)
-  KERNEL_SERVICE_PROCESS_stream_in         0x0900  (set input pipe)
-  KERNEL_SERVICE_PROCESS_stream_out_char   0x0A00  (write char to pipe)
-  KERNEL_SERVICE_PROCESS_stream_meta       0x0B00  (get/set pipe metadata)
-  KERNEL_SERVICE_PROCESS_pid_parent        0x0C00  (parent PID)
-  KERNEL_SERVICE_PROCESS_list              0x0D00  (list of tasks)
-  KERNEL_SERVICE_PROCESS_memory_release    0x0E00  (release memory area)
-  KERNEL_SERVICE_PROCESS_sleep             0x0F00  (stop process for a time)
-  KERNEL_SERVICE_PROCESS_release           0x1000  (release remaining CPU time)
-  KERNEL_SERVICE_PROCESS_dir_change        0x1100  (change working directory)
-    RUN flags:          BL = stream behaviour (kernel_stream_set)
-    STREAM_META flags:  get/set, in/out
+KERNEL_SERVICE_PROCESS equ 0x0000
+  0x0000  exit                (terminate current task)
+  0x0100  run                 (load and start a program)
+  0x0200  check               (check whether a PID exists)
+  0x0300  memory_alloc        (allocate process memory)
+  0x0400  ipc_receive         (receive an IPC message)
+  0x0500  pid                 (current PID)
+  0x0600  ipc_send            (send IPC to a PID)
+  0x0700  ipc_send_to_parent  (send IPC to the parent)
+  0x0800  stream_out          (write a buffer to output stream)
+  0x0900  stream_in           (read bytes from input stream)
+  0x0A00  stream_out_char     (write a byte N times to output)
+  0x0B00  stream_meta         (read or write stream metadata)
+  0x0C00  pid_parent          (parent PID)
+  0x0D00  list                (copy active task list to process memory)
+  0x0E00  memory_release      (release process memory)
+  0x0F00  sleep               (sleep for N ticks)
+  0x1000  release             (give up remaining CPU time)
+  0x1100  dir_change          (change working directory)
+  0x1200  kill                (close another non-service task)
 
-KERNEL_SERVICE_VFS                equ 0x0003
-  KERNEL_SERVICE_VFS_exist                 0x0003  (check file exists)
-  KERNEL_SERVICE_VFS_touch                 0x0103  (create empty file)
-  KERNEL_SERVICE_VFS_dir                   0x0203  (list directory)
-  KERNEL_SERVICE_VFS_read                  0x0303  (load file into process memory)
-  KERNEL_SERVICE_VFS_write                 0x0403  (store data into file)
+  STREAM_META flags (BL):
+    bit 0 (1) get
+    bit 1 (2) set
+    bit 2 (4) input stream
+    bit 3 (8) output stream
 
-KERNEL_SERVICE_SYSTEM              equ 0x0004
-  KERNEL_SERVICE_SYSTEM_memory             0x0004  (RAM page statistics)
-  KERNEL_SERVICE_SYSTEM_time               0x0104  (microtime since boot)
+  RUN flags (BL), passed to kernel_stream_set:
+    bit 0 (1) out_default
+    bit 1 (2) out_to_in_parent
 
-NOTE: older docs described VIDEO (0x0001) and KEYBOARD syscall classes —
-they no longer exist; the only classes are PROCESS, VFS and SYSTEM.
-(kernel/video.asm and the PS/2 drivers are kernel-internal.)
+KERNEL_SERVICE_VFS equ 0x0003
+  0x0003  exist   (check path and return file type)
+  0x0103  touch   (create an entry)
+  0x0203  dir     (copy directory KNOTs or one file KNOT)
+  0x0303  read    (load file or directory blocks into process memory)
+  0x0403  write   (create/overwrite file)
+  0x0503  remove  (remove a regular file or symlink)
 
-DISPATCH TREE (kernel_service)
+KERNEL_SERVICE_SYSTEM equ 0x0004
+  0x0004  memory  (page statistics)
+  0x0104  time    (microtime ticks since boot)
 
-kernel_service:
-  |
-  +-- cmp al, KERNEL_SERVICE_PROCESS (0x00) -> .process
-  |     cmp ax per function from _exit -> kernel_task_kill
-  |     through _dir_change; unknown -> kernel_service.error
-  |
-  +-- cmp al, KERNEL_SERVICE_VFS (0x03) -> .vfs
-  |     +-- cmp ax, KERNEL_SERVICE_VFS_exist -> .vfs_exist
-  |     +-- cmp ax, KERNEL_SERVICE_VFS_touch -> .vfs_touch
-  |     +-- cmp ax, KERNEL_SERVICE_VFS_dir   -> .vfs_dir
-  |     +-- cmp ax, KERNEL_SERVICE_VFS_read  -> .vfs_read
-  |     +-- cmp ax, KERNEL_SERVICE_VFS_write -> .vfs_write
-  |     +-- else -> kernel_service.error
-  |
-  +-- cmp al, KERNEL_SERVICE_SYSTEM (0x04) -> .system
-  |     +-- cmp ax, KERNEL_SERVICE_SYSTEM_memory -> .system_memory
-  |     +-- cmp ax, KERNEL_SERVICE_SYSTEM_time   -> .system_time
-  |     +-- else -> kernel_service.error
-  |
-  +-- else -> kernel_service.error
+There are no VIDEO or KEYBOARD syscall classes. Video and PS/2 are
+kernel-internal code.
 
-FLAG PROPAGATION (via iretq EFLAGS)
+DISPATCH
+kernel_service saves RBP and RAX, clears DF, then checks AL:
+  PROCESS (0x00) -> .process, then compares AX with each process ID
+                    and calls kernel_task_kill for exit, or the matching
+                    handler. Unknown AX -> error.
+  VFS     (0x03) -> .vfs, checks exist, touch, dir, read, write, remove.
+  SYSTEM  (0x04) -> .system, checks memory and time.
+  Anything else  -> error.
 
-Returns through iretq, not ret. The live flags (CF set on the error
-path) are pushed/popped and written into the interrupted frame's
-saved EFLAGS slot; the original rax/rbp are restored first:
+RETURN FLAGS
+The handler returns with IRETQ. Before returning it writes the current
+flags into the interrupted frame's saved EFLAGS slot:
+  kernel_service.error: stc
+  kernel_service.end:   pushf
+                        pop rax
+                        mov [rsp + IRETQ.eflags + 8*2], rax
+                        pop rax
+                        pop rbp
+                        iretq
+The caller sees CF = 0 on success and CF = 1 on error. The syscall
+return values stay in the normal argument/result registers.
 
-  kernel_service.error:
-    stc                        ; unknown service or failed operation
-  kernel_service.end:
-    pushf
-    pop rax
-    mov [rsp + KERNEL_TASK_STRUCTURE_IRETQ.eflags + STATIC_QWORD_SIZE_byte * 0x02], rax
-    pop rax                    ; restore original rax
-    pop rbp                    ; restore original rbp
-    iretq                      ; return with updated CF/ZF
+PROCESS FUNCTIONS
+  exit
+    No inputs. Marks the current task closed and non-active through
+    kernel_task_kill, then stops it.
 
-The caller sees:
-  - On success: CF=0 (jnc/jc check)
-  - On error/unknown: CF=1 (stc)
-  - PROCESS_run returns the new PID in RCX
-  - SYSTEM_memory returns pages in R8 (total), R9 (free), R10 (used)
-  - SYSTEM_time returns microtime ticks in RAX (1024 ticks per second)
+  run
+    Input:  BL = stream flags, RCX = path length, RSI = path plus args,
+            R8 = argument byte size (max 4096)
+    Output: RCX = new PID, CF = 1 on error
+    Resolves the path, finds the file, calls kernel_exec, then
+    kernel_stream_set. On stream setup failure the new task is marked
+    closed. On success the new task is marked active.
 
-CALLING CONVENTIONS PER FUNCTION
+  check
+    Input:  RCX = PID
+    Output: CF = 0 if the PID exists and is not closed, CF = 1 otherwise
+    Calls kernel_task_pid_check.
 
-KERNEL_SERVICE_PROCESS_exit:
-  Destroys the current task. Calls kernel_task_kill.
+  memory_alloc
+    Input:  RCX = size in bytes
+    Output: RDI = process-visible pointer, CF = 1 if out of memory
+    Converts size to pages and calls kernel_memory_alloc_task.
 
-KERNEL_SERVICE_PROCESS_run:
-  Input:  BL = stream behaviour, RCX = path length, RSI = path string
-          (together with the arguments), R8 = size of the arguments
-  Output: RCX = PID of the started process
-  Calls: kernel_vfs_path_resolve, kernel_vfs_file_find, kernel_exec,
-         kernel_stream_set; marks the new task active
+  ipc_receive
+    Input:  RDI = destination for the message
+    Output: CF = 0 if a message was copied, CF = 1 if none is queued
 
-KERNEL_SERVICE_PROCESS_check:
-  Input:  ECX = PID to check
-  Output: CF=0 if the PID exists and is not closed
-  Calls: kernel_task_pid_check
+  pid
+    Output: RAX = current PID
 
-KERNEL_SERVICE_PROCESS_memory_alloc:
-  Input:  RCX = size of the area in Bytes
-  Output: RDI = pointer to the allocated area, CF=1 if out of memory
-  Calls: library_page_from_size, kernel_memory_alloc_task
+  ipc_send
+    Input:  RBX = target PID, ECX = data size (0 means the default
+            message size), RSI = message data
+    Output: CF = 1 if the queue is full
 
-KERNEL_SERVICE_SYSTEM_memory:
-  Output: R8 = total pages, R9 = free pages, R10 = allocated pages
+  ipc_send_to_parent
+    Input:  ECX = data size, RSI = message data
+    Sends to the current task's parent PID.
 
-KERNEL_SERVICE_SYSTEM_time:
-  Output: RAX = microtime since boot (driver_rtc_microtime)
+  pid_parent
+    Output: RCX = parent PID
 
-KERNEL_SERVICE_VFS_exist:
-  Input:  RSI = path string, RCX = path length
-  Output: CF=0 if the file exists, RAX = VFS error code (0 = none)
-  Calls: kernel_vfs_path_resolve, kernel_vfs_file_find
+  stream_out
+    Input:  RCX = byte count, RSI = buffer
+    Sends the bytes to the task's output stream. Zero length does nothing.
 
-KERNEL_SERVICE_VFS_touch:
-  Input:  RSI = path string, RCX = path length
-  Output: CF=0 on success
-  Calls: kernel_vfs_path_resolve, kernel_vfs_file_touch (type regular)
+  stream_in
+    Input:  RDI = destination buffer
+    Output: RCX = bytes received, ZF = 1 if no data was available
+    Reads from the task's input stream.
 
-KERNEL_SERVICE_VFS_dir:
-  Input:  RSI = path string, RCX = path length
-  Output: RCX = number of entries, RDI = pointer to the entries,
-          CF=1 on error
-  Calls: kernel_vfs_path_resolve, kernel_vfs_file_find,
-         kernel_memory_alloc_task
+  stream_out_char
+    Input:  RCX = repetition count, DL = character value
+    Writes the byte RCX times to the output stream.
 
-KERNEL_SERVICE_VFS_read:
-  Input:  RSI = path string, RCX = path length
-  Output: RCX = size in Bytes, RDI = pointer to the data (allocated in
-          the process' memory), CF=1 on error
-  Calls: kernel_vfs_path_resolve, kernel_vfs_file_find,
-         kernel_memory_alloc_task, kernel_vfs_file_read
+  stream_meta
+    Input:  BL = STREAM_META flags
+            For set: RSI = source metadata bytes
+            For get: RDI = destination buffer
+    Output: CF = 1 if get has no fresh metadata.
+    Metadata is 8 bytes (KERNEL_STREAM_META_SIZE_byte). Input stream is
+    selected unless the output flag is set. Set raises
+    KERNEL_STREAM_FLAG_meta. Get only tests that flag and does not
+    clear it; the flag is cleared elsewhere in kernel/stream.asm.
 
-KERNEL_SERVICE_VFS_write:
-  Input:  RSI = path string, RCX = path length, RDI = data pointer,
-          RDX = data size in Bytes
-  Output: CF=0 on success; creates the file if it does not exist
-  Calls: kernel_vfs_path_resolve, kernel_vfs_file_find,
-         kernel_vfs_file_touch, kernel_vfs_file_write
+  list
+    Output: RBX = entry count, RCX = list size in bytes,
+            RSI = pointer to the copy in process memory
+            CF = 1 if allocation fails
+    Calls kernel_memory_alloc_task. Each active task entry contains:
+      PID, parent PID, CPU index, start time, unused APIC time,
+      memory pages, working directory KNOT, flags, name length, name.
+    Allocates kernel_task_size_page pages with kernel_memory_alloc_task.
+    Returns kernel_task_size_page << 12 as the list size in bytes.
+
+  memory_release
+    Input:  RCX = size in bytes, RDI = process-visible area pointer
+    Frees the pages and clears them in the process binary memory map.
+    Calls kernel_memory_release_task and kernel_memory_release_task_secured.
+
+  sleep
+    Input:  RCX = ticks to sleep (1024 ticks per second)
+    Sets KERNEL_TASK_FLAG_sleep, waits for driver_rtc_microtime to reach
+    now + RCX by calling the APIC preemption interrupt, then clears the flag.
+
+  release
+    Calls int KERNEL_APIC_IRQ_number once to give the rest of the slice
+    to the scheduler.
+
+  dir_change
+    Input:  RCX = path length, RSI = path bytes
+    Resolves and follows symlinks, requires a directory, then stores its
+    KNOT in the current task's KERNEL_TASK_STRUCTURE.knot.
+
+  kill
+    Input:  RCX = target PID
+    Output: CF = 0 on success, CF = 1 on error
+    Rejects the caller's own PID, missing/closed PIDs, and tasks with
+    KERNEL_TASK_FLAG_service. Otherwise clears active and sets closed.
+
+VFS FUNCTIONS
+  exist
+    Input:  RCX = path length, RSI = path bytes
+    Output: CF = 0 if the path exists, BL = file type, RAX = 0 on success
+            CF = 1 if missing or invalid
+
+  touch
+    Input:  RCX = path length, RSI = path bytes, DL = file type
+    Resolves the parent and calls kernel_vfs_file_touch. Usually DL is
+    KERNEL_VFS_FILE_TYPE_regular_file. CF = 1 on error.
+
+  dir
+    Input:  RCX = path length, RSI = path bytes
+    Output: RCX = entry count, RDI = process-memory copy, CF = 1 on error
+    If the path is a directory, allocates space for KNOT.SIZE * .size
+    and copies every occupied KNOT slot. If it is not a directory,
+    allocates one page, copies the single KNOT, and returns RCX = 1.
+
+  read
+    Input:  RCX = path length, RSI = path bytes
+    Output: RCX = byte count, RDI = pointer in process memory, CF = 1 on error
+    For a regular file, allocates enough pages for .size and calls
+    kernel_vfs_file_read. For a directory, RCX is block count * 4088 and
+    the raw directory pages are copied. CF = 1 if resolution, lookup, or
+    allocation fails.
+
+  write
+    Input:  RCX = path length, RSI = path bytes,
+            RDI = data pointer, RDX = data size in bytes
+    Output: CF = 0 on success, CF = 1 on error
+    Finds the file, or creates it as a regular file with
+    kernel_vfs_file_touch if it is missing, then overwrites it with
+    kernel_vfs_file_write.
+
+  remove
+    Input:  RCX = path length, RSI = path bytes
+    Output: CF = 0 on success, CF = 1 on error
+    Resolves the parent directory and calls kernel_vfs_file_remove.
+    Removes regular files and symlinks only.
+
+SYSTEM FUNCTIONS
+  memory
+    Output: R8 = total pages, R9 = free pages, R10 = page-table pages
+
+  time
+    Output: RAX = driver_rtc_microtime (1024 ticks per second)

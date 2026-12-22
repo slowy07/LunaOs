@@ -1,15 +1,14 @@
-SERIAL - COM1 INITIALIZATION
+SERIAL INIT
 File: kernel/init/serial.asm
-Author: arfy slowy
 
 OVERVIEW
-Initializes the COM1 serial port during kernel boot.
-Called after services start, before APIC and SMP init.
+Initializes COM1 as stdlog during kernel boot. This is the first step
+of kernel_init in kernel/init.asm, before video, memory, streams, and
+the rest of init.
 
-IMPLEMENTATION
+CODE
+kernel_init_serial just calls driver_serial.
 
-kernel_init_serial:
-  call driver_serial
-
-Simply invokes the serial driver init routine to configure
-COM1 at 115200 baud, 8N1, with FIFO enabled.
+driver_serial configures COM1 (0x3F8) at 115200 baud, 8 data bits, no
+parity, 1 stop bit, FIFO on with a 14-byte trigger, and interrupts
+disabled. See kernel/driver/docs/serial.txt for the register details.

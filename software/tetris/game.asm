@@ -178,7 +178,7 @@ tetris_lock:
  xor ecx, ecx                         ; row inside the piece (0..3)
 
 .row:
- mov rdi, tetris_brick_platform ; rebuilt per row — the column loop clobbers rdi
+ mov rdi, tetris_brick_platform ; rebuilt per row: the column loop clobbers rdi
  mov rax, rsi
  and rax, STATIC_BYTE_LOW_mask
 
@@ -212,7 +212,7 @@ tetris_lock:
  cmp rdi, TETRIS_PLAYGROUND_WIDTH_brick - 1
  ja .column_next
 
- ; rdx still holds the previous cell's index — rebuild the row (rdx is dead between cells)
+ ; rdx still holds the previous cell's index; rebuild the row (rdx is dead between cells)
  mov rdx, r9
  add rdx, rcx
  imul rdx, TETRIS_PLAYGROUND_WIDTH_brick
@@ -220,7 +220,7 @@ tetris_lock:
  push rax
  movzx eax, byte [tetris_brick_piece]
  inc eax
- mov rdi, tetris_cell_color ; rdi (column) is dead here — register base again
+ mov rdi, tetris_cell_color ; rdi (column) is dead here, register base again
  mov byte [rdi + rdx], al
  pop rax
 

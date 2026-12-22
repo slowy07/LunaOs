@@ -1,78 +1,77 @@
-KERNEL DATA STRUCTURES
+KERNEL DATA
 File: kernel/data.asm
-Author: arfy slowy
 
 OVERVIEW
-Contains global data for init (semaphore, reserved exec path), GDT,
-TSS, and IDT headers used by the kernel, and the video state filled
-by init/video.asm.
+Global data used during boot and runtime: init state, GDT/TSS/IDT
+headers, and video state. Debug helpers and strings from
+kernel/debug.asm are listed at the end.
 
-GDT HEADER
-  kernel_gdt_header:
-    - limit: 2 bytes (set to STATIC_PAGE_SIZE_byte = 4096)
-    - address: 8 bytes (linear address, filled by init)
-  
-  Note: Limit is set to full page size, not actual GDT size.
-        This allows room for future expansion.
-  
-  Alignment: 8 bytes (QWORD)
+INIT DATA
+  kernel_init_semaphore   db STATIC_TRUE (0x00)
+                          Cleared to STATIC_FALSE when init finishes.
+  kernel_init_exec        "/bin/init"
+  kernel_init_exec_end    end marker
+                          Defined for old code paths but unused.
 
-TSS (Task State Segment)
-  kernel_gdt_tss_bsp_selector: 2 bytes (TSS selector for bootstrap processor)
-  kernel_gdt_tss_cpu_selector: 2 bytes (TSS selector for CPU)
-  
-  TSS Table (kernel_gdt_tss_table):
-    - 4 bytes: Reserved (0)
-    - 8 bytes: RSP0 = SOFTWARE_BASE_address - 1 page (ring transition stack)
-    - 92 bytes: Reserved/interrupt stack table (all zeros)
-    
-  Size: 104 bytes total
-  Alignment: 8 bytes (QWORD)
+GDT HEADER (kernel_gdt_header)
+  .limit    2 bytes, initialized to STATIC_PAGE_SIZE_byte (4096)
+  .address  8 bytes, filled by kernel/init/gdt.asm
+  Aligned to 8 bytes. The limit is set to a full page, not the real
+  GDT size, to leave room for extra descriptors.
 
-IDT HEADER
-  kernel_idt_header:
-    - limit: 2 bytes (set to STATIC_PAGE_SIZE_byte = 4096)
-    - address: 8 bytes (linear address, filled by init)
-  
-  Note: Limit is set to full page size, not actual IDT size.
-        This allows room for future expansion.
-  
-  Alignment: 8 bytes (QWORD)
+TSS
+  kernel_gdt_tss_bsp_selector  2 bytes, BSP TSS selector
+  kernel_gdt_tss_cpu_selector  2 bytes, AP TSS selector
 
-INIT
-  kernel_init_semaphore  - db STATIC_TRUE; cleared by kernel_init when
-                           initialization completes (no current readers)
+  kernel_gdt_tss_table:
+    +0x00  4 bytes reserved
+    +0x04  8 bytes RSP0 = SOFTWARE_BASE_address - 1 page
+    +0x0C  92 bytes reserved/zero, mostly IST slots
+  Total size is 104 bytes, aligned to 8 bytes.
 
-EXEC
-  kernel_init_exec     - "/bin/init" (defined but unused; the kernel no
-                         longer spawns userspace directly)
-  kernel_init_exec_end - end marker for length calculation
+  gdt.asm builds the selectors and per-CPU TSS descriptors from
+  kernel_apic_id_table, then loads the BSP selector with LTR.
 
-VIDEO (filled by init/video.asm from the bootloader's framebuffer info)
-  kernel_video_width_pixel    - width in pixels
-  kernel_video_height_pixel   - height in pixels
-  kernel_video_base_address   - pointer to the framebuffer
-  kernel_video_size_byte      - framebuffer size in bytes
-  kernel_video_scanline_byte  - bytes per scanline
+IDT HEADER (kernel_idt_header)
+  .limit    2 bytes, initialized to STATIC_PAGE_SIZE_byte (4096)
+  .address  8 bytes, filled by kernel/init/idt.asm
+  Aligned to 8 bytes. Like the GDT, the limit is a full page.
+
+VIDEO STATE
+Filled by kernel/init/video.asm from the VESA mode info block:
+  kernel_video_width_pixel    width in pixels
+  kernel_video_height_pixel   height in pixels
+  kernel_video_base_address   physical LFB address
+  kernel_video_size_byte      width * height * 4
+  kernel_video_scanline_byte  width * 4
 
 DEBUG DUMP (kernel/debug.asm)
-  kernel_debug_dump           - exception entry: pushes the preserved register frame
-                                and dumps the faulting context to COM1
-  kernel_debug_serial_char    - print one character to COM1
-  kernel_debug_serial_string  - print ecx bytes from rsi to COM1
-  kernel_debug_serial_hex     - print rax as hexadecimal
-  Strings (each with a matching _end label for length calculation):
-    _welcome ("kernel debug dump"), _process_name ("process name (pid): "),
-    _pid (" ("), _pid_close (")"), _eflags, _rip, _rax ... _r15
+  KERNEL_DEBUG_STRUCTURE_PRESERVED
+    Laid out low to high as .rax, .rbx, .rcx, .rdx, .rsi, .rdi, .rbp,
+    .r8 through .r15, then .eflags. .SIZE is 128 bytes. kernel_debug_dump
+    pushes in reverse order (pushf, r15 down to rax), so .rax sits at
+    the lowest address.
 
-STRUCT: KERNEL_DEBUG_STRUCTURE_PRESERVED
-  16 qwords: rax, rbx, rcx, rdx, rsi, rdi, rbp, r8-r15, eflags (rax at the
-  lowest address, matching the push order). Has .SIZE. kernel_debug_dump uses
-  it to locate the CPU exception frame above the saved registers.
+  kernel_debug_dump
+    Exception dump helper. Preserves all registers, disables interrupts
+    and exceptions, prints the task name and PID, EFLAGS, RIP, and all
+    general registers to COM1, then restores the faulting state.
+
+  kernel_debug_serial_char
+    Sends AL to COM1 after driver_serial_ready. Interrupts must be off.
+
+  kernel_debug_serial_string
+    Sends ECX bytes from RSI to COM1.
+
+  kernel_debug_serial_hex
+    Prints RAX as hexadecimal to COM1.
+
+  Strings have matching _end labels for length calculations:
+    _welcome, _process_name, _pid, _pid_close, _eflags, _rip,
+    _rax, _rbx, _rcx, _rdx, _rsi, _rdi, _rbp, _r8 ... _r15.
 
 NOTES
-These structures are initialized during boot:
-- GDT is set up in kernel/init/gdt.asm
-- IDT is set up in kernel/init/idt.asm
-- TSS provides stack switching for interrupts
-- Address fields (dq STATIC_EMPTY) are filled at runtime
+  GDT is built in kernel/init/gdt.asm.
+  IDT is built in kernel/init/idt.asm.
+  The TSS provides the ring 3 to ring 0 stack switch.
+  Address fields start at 0 and are filled at runtime.

@@ -1,94 +1,62 @@
-PS/2 MOUSE + KEYBOARD INITIALIZATION
+PS/2 MOUSE AND KEYBOARD INIT
 File: kernel/init/ps2.asm
-Author: arfy slowy
 
 OVERVIEW
-Boot-time initialization of PS/2 controller, mouse device, and keyboard
-controller. Initializes the mouse first (IRQ 12), then the keyboard (IRQ 1),
-mounting both interrupt handlers to the IDT and IO-APIC.
+Configures the PS/2 controller, the mouse on port 2 (IRQ 12), and the
+keyboard on port 1 (IRQ 1). The mouse is reset and enabled first, then
+both handlers are mounted in the IDT and connected through the IO-APIC.
 
-PROCEDURE FLOW
+FLOW
+kernel_init_ps2 does this in order:
+  1. Drain stale controller output with
+     driver_ps2_check_dummy_answer_or_dump.
+  2. Read the controller configuration byte:
+     command 0x20 (DRIVER_PS2_COMMAND_CONFIGURATION_GET).
+  3. Start configuration write with command 0x60, set bit 1
+     (second port interrupt), clear bit 5 (second port clock disable),
+     and send the byte back. The source comment calls this port 1, but
+     the bits modify the second port, which is the mouse.
+  4. Reset the mouse through command 0xD4 (send to second port) and
+     device command 0xFF (reset). Expect ACK 0xFA, self-test 0xAA, then
+     one device ID byte stored in driver_ps2_mouse_type:
+       0x00 standard mouse
+       0x03 wheel mouse
+       0x04 5-button mouse
+  5. Set mouse defaults: command 0xD4, device command 0xF6 (set
+     default), expect ACK 0xFA.
+  6. Enable mouse packet streaming: command 0xD4, device command
+     0xF4 (enable packets), expect ACK 0xFA.
+  7. On any failed ACK or self-test, jump to .error and loop forever
+     in jmp $. No recovery is attempted.
+  8. Mount the mouse driver for IRQ 12:
+       vector = KERNEL_IDT_IRQ_offset + 0x0C
+       handler = driver_ps2_mouse
+       kernel_idt_mount
+       kernel_io_apic_connect with the mouse IO-APIC register
+  9. Mount the keyboard driver for IRQ 1:
+       vector = KERNEL_IDT_IRQ_offset + 0x01
+       handler = driver_ps2_keyboard
+       kernel_idt_mount
+       kernel_io_apic_connect with the keyboard IO-APIC register
 
-kernel_init_ps2
-  |
-  +-- Step 1: Drain stale data
-  |     call driver_ps2_check_dummy_answer_or_dump
-  |     Flush any leftover bytes in the output buffer
-  |
-  +-- Step 2: Get controller configuration
-  |     DRIVER_PS2_COMMAND_CONFIGURATION_GET (0x20)
-  |     -> answer byte in AL
-  |
-  +-- Step 3: Enable second port (mouse) interrupt
-  |     DRIVER_PS2_COMMAND_CONFIGURATION_SET (0x60)
-  |     Set bit 1 (second port IRQ enable)
-  |     Clear bit 5 (second port clock disable)
-  |
-  +-- Step 4: Reset mouse device
-  |     DRIVER_PS2_COMMAND_PORT_SECOND_BYTE_SEND (0xD4)
-  |     -> DRIVER_PS2_DEVICE_RESET (0xFF)
-  |     Wait for: ACK (0xFA), self-test success (0xAA), type ID
-  |     Store type in driver_ps2_mouse_type
-  |       0x00 = standard, 0x03 = wheel, 0x04 = 5-button
-  |
-  +-- Step 5: Set defaults
-  |     DRIVER_PS2_COMMAND_PORT_SECOND_BYTE_SEND (0xD4)
-  |     -> DRIVER_PS2_DEVICE_SET_DEFAULT (0xF6)
-  |     Wait for ACK (0xFA)
-  |
-  +-- Step 6: Enable packet streaming
-  |     DRIVER_PS2_COMMAND_PORT_SECOND_BYTE_SEND (0xD4)
-  |     -> DRIVER_PS2_DEVICE_PACKETS_ENABLE (0xF4)
-  |     Wait for ACK (0xFA)
-  |
-  +-- Step 7: Mount mouse IRQ handler
-  |     Vector = KERNEL_IDT_IRQ_offset + 0x0C (IRQ 12)
-  |     Handler = driver_ps2_mouse
-  |     call kernel_idt_mount
-  |     call kernel_io_apic_connect
-  |
-  +-- Step 8: Mount keyboard IRQ handler
-        Vector = KERNEL_IDT_IRQ_offset + 0x01 (IRQ 1)
-        Handler = driver_ps2_keyboard
-        call kernel_idt_mount
-        call kernel_io_apic_connect
+DRIVERS
+The handlers live in kernel/driver/ps2.asm.
+driver_ps2_mouse decodes mouse packets and updates driver_ps2_mouse_x,
+driver_ps2_mouse_y, driver_ps2_mouse_packet, and driver_ps2_mouse_state.
+driver_ps2_keyboard decodes scan codes, tracks Shift/Caps Lock state,
+and buffers key events. Both handlers send an EOI and return with
+IRETQ.
 
-ERROR HANDLING
-  On any step after reset that does not receive ACK (0xFA), jumps to
-  .error which halts (jmp $). No recovery is attempted.
+ORDER AND DEPENDENCIES
+Called from kernel_init after init/rtc.asm (interrupts are already on)
+and before init/ipc.asm.
 
-DATA FLOW
-
-init/ps2.asm                     driver/ps2.asm
-+----------------------+         +-----------------------+
-| Configuration:       | --->   | driver_ps2_mouse_type  |
-| reset + read type    |         | (db) - mouse device ID |
-+----------------------+         +-----------------------+
-        |
-        | (IDT + IO-APIC mount)
-        v
-+----------------------+         +-----------------------+
-| driver_ps2_mouse     | --->   | driver_ps2_mouse_x     |
-| (IRQ 12 handler)     |         | driver_ps2_mouse_y     |
-| 3-byte packet parse  |         | driver_ps2_mouse_packet|
-| EOI + iretq          |         | driver_ps2_mouse_state |
-+----------------------+         +-----------------------+
-        |
-        v
-+----------------------+
-| driver_ps2_keyboard  |
-| (IRQ 1 handler)      |
-| scan code decode     |
-| shift/capslock       |
-| EOI + iretq          |
-+----------------------+
-
-DEPENDENCIES
-
-Called from:   kernel/init.asm (step 15, after rtc, before ipc)
-Depends on:    driver_ps2_check_dummy_answer_or_dump,
-               driver_ps2_send_command_receive_answer,
-               driver_ps2_send_command, driver_ps2_send_answer_or_ask_device,
-               driver_ps2_receive_answer,
-               kernel_idt_mount, kernel_io_apic_connect
-Constants:     DRIVER_PS2_* (defined in kernel/driver/ps2.asm)
+Uses:
+  driver_ps2_check_dummy_answer_or_dump
+  driver_ps2_send_command_receive_answer
+  driver_ps2_send_command
+  driver_ps2_send_answer_or_ask_device
+  driver_ps2_receive_answer
+  kernel_idt_mount
+  kernel_io_apic_connect
+  DRIVER_PS2_* constants from kernel/driver/ps2.asm

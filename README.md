@@ -2,27 +2,24 @@
 
 # LunaOs
 
-Multitasking operating system written in x86-64 assembly (formerly aidenOS). Features LFB framebuffer video, bitmap-based memory allocator, 4-level paging, round-robin scheduler, ACPI (RSDT/XSDT) with SMP support, an interactive shell, and a built-in HTTP service over the i82540EM driver.
+LunaOs is a small operating system written in x86-64 assembly. It boots into a graphical desktop and includes a round-robin scheduler, 4-level paging, a VFS, an interactive shell, and a basic HTTP service over the i82540EM NIC. It was formerly called aidenOS.
 
 ## Requirements
 
 - nasm
-- qemu
+- qemu-system-x86_64
 
-## Building & Running
+## Build and run
 
 ```sh
 make          # builds build/luna_disk.raw
-make run-qemu # builds and boots it in QEMU (16 MiB RAM, 2 CPUs, 1920x1080)
-make debug    # builds and starts QEMU paused, waiting for gdb
+make run-qemu # builds and boots QEMU (16 MiB RAM, 2 CPUs, 1920x1080)
+make debug    # builds and starts QEMU paused for gdb
 ```
 
-The build is driven by the Makefile: the boot sector, stage 2, kernel, support
-library, and every application under `software/` are assembled with nasm and
-packed into one 1 MiB disk image.
+The Makefile assembles the boot sector, stage 2, kernel, support library, and the eleven apps embedded in the kernel's initial VFS. Everything goes into one 1 MiB disk image.
 
-To test the network stack + HTTP service, boot with a NIC and a host port
-forward (guest is statically addressed 10.0.0.64):
+To test the network stack and HTTP service, boot with a NIC and a host port forward (the guest IP is 10.0.0.64):
 
 ```sh
 qemu-system-x86_64 -drive file=build/luna_disk.raw,media=disk,format=raw \
@@ -34,104 +31,81 @@ curl http://127.0.0.1:8080/       # HTTP 200, LunaOS page
 curl http://127.0.0.1:8080/nope  # HTTP 404
 ```
 
+## Shell
+
+The shell runs as `/bin/shell` and prompts with `root@lunaos:<cwd>$`. Internal commands are `clear`, `exit`, `cd`, `echo`, `kill`, `pidof`, `mkdir`, `rm`, and `help`. Anything else is treated as a program name under `/bin/`.
+
 ## Documentation
 
-Per-module docs live in a `docs/` directory next to the code they describe.
+Module docs live in a `docs/` directory next to the code they describe.
 
-### Root
-- `docs/config.txt`  Global constants (page sizes, shifts, scancodes, terminal sequences, colors)
-
-### Kernel (`kernel/docs/`)
-| File | Description |
-|------|-------------|
-| `kernel.txt` | Main kernel module |
-| `init.txt` | Initialization chain |
-| `data.txt` | Static data tables and string constants |
-| `vfs.txt` | Virtual file system |
-| `service.txt` | Service (syscall) dispatcher |
-| `exec.txt` | Process execution |
-| `macro_lock.txt` | Semaphore lock macro |
-
-### Kernel Init (`kernel/init/docs/`)
-| File | Description |
-|------|-------------|
-| `vfs.txt` | Initial VFS layout and embedded file records |
-| `data.txt` | Static definitions used during init |
-| `ps2.txt` | PS/2 mouse + keyboard initialization |
-| `serial.txt` | COM1 serial port initialization |
-
-### Kernel Services (`kernel/service/docs/`)
-| File | Description |
-|------|-------------|
-| `wm.txt` | Window manager service (objects, zones, fills, cursor, window syscalls) |
-
-### Drivers (`kernel/driver/docs/`)
-| File | Description |
-|------|-------------|
-| `serial.txt` | COM1 serial driver (115200 baud, 8N1, FIFO, string send) |
+| File | What it covers |
+|------|----------------|
+| `docs/config.txt` | Shared constants: pages, shifts, masks, scancodes, terminal sequences, colors |
+| `kernel/docs/kernel.txt` | Kernel entry, boot flow, memory layout, include order |
+| `kernel/docs/init.txt` | Kernel init chain and AP boot path |
+| `kernel/docs/data.txt` | Kernel globals, GDT/TSS/IDT headers, video state |
+| `kernel/docs/vfs.txt` | VFS knots, path resolution, file data blocks, file ops |
+| `kernel/docs/service.txt` | Syscall classes, IDs, flags, and calling conventions |
+| `kernel/docs/exec.txt` | Process loading, address space layout, iretq frame |
+| `kernel/docs/macro_lock.txt` | Spinlock macro |
+| `kernel/init/docs/vfs.txt` | VFS setup and file preloading |
+| `kernel/init/docs/data.txt` | Init strings, services list, VFS tables, embedded binaries |
+| `kernel/init/docs/ps2.txt` | PS/2 mouse and keyboard setup |
+| `kernel/init/docs/serial.txt` | COM1 init entry point |
+| `kernel/service/docs/wm.txt` | Window manager service and window API |
+| `kernel/driver/docs/serial.txt` | COM1 driver |
 
 ## Applications
 
-The kernel mounts these applications under `/bin` as its initial VFS image:
-
-| App | Path |
-|-----|------|
-| calculator | `/bin/calculator` |
-| cat | `/bin/cat` |
-| console | `/bin/console` |
-| fetch | `/bin/fetch` |
-| hello | `/bin/hello` |
-| lulu | `/bin/lulu` |
-| ls | `/bin/ls` |
-| redia | `/bin/redia` |
-| shell | `/bin/shell` |
-| tetris | `/bin/tetris` |
-| tm | `/bin/tm` |
-
-`/etc/hostname` and `/var/welcome.txt` complete the initial file system.
+The initial VFS image includes these `/bin` apps: calculator, cat, console, fetch, hello, lulu, ls, redia, shell, tetris, tm. It also has `/etc/hostname` and `/var/welcome.txt`.
 
 ## Key Systems
 
-| System | Description |
-|--------|-------------|
-| **Video** | LFB framebuffer (32bpp, width/height read from the bootloader's VESA mode info), bitmap font rendering, cursor with nesting lock, SIMD-accelerated scrolling via `kernel_memory_copy` |
-| **Paging** | 4-level page tables (PML4 → PDPT → PD → PT), 4 KB / 2 MB pages |
-| **Memory** | Bitmap-based physical page allocator, SIMD-accelerated memory copy (`macro_copy`, 256 B/iter, prefetchnta + movdqa + movntdq) |
-| **ACPI** | RSDP v1/v2 detection, RSDT (32-bit) and XSDT (64-bit) support, MADT parsing for LAPIC/IO-APIC enumeration |
-| **Scheduling** | Round-robin scheduler driven by the APIC timer at 1024 Hz, per-task flags (active, closed, service, processing, secured, thread) |
-| **APIC** | Local APIC for timer interrupts, IO-APIC for device interrupt routing |
-| **SMP** | Multi-processor boot via 16-bit real mode trampoline (`kernel/init/boot.asm`), AP wake through IPI, per-CPU GDT TSS entries |
-| **Drivers** | PS/2 keyboard (scan codes, shift/capslock) + mouse (3-byte packet parsing, signed/unsigned movement, screen bounds clamping), RTC, PCI enumeration, IDE ATA/ATAPI, Intel 82540EM Gigabit Ethernet |
-| **Network** | Intel 82540EM driver (bus-mastered RX/TX rings, IO-APIC interrupts) + IPv4/ARP/ICMP/TCP stack with checksums, HTTP service on port 80 (guest 10.0.0.64) |
-| **IPC** | Inter-process communication primitives |
-| **Font** | JetBrains Mono bitmap font (6x12 px) glyph data in `kernel/library/font.asm`, dimensions in `kernel/library/font/header.asm` |
-| **Services** | Garbage collector (gc) + window manager (wm) + GUI compositor + network transmit/network/HTTP — started at boot |
-| **Color** | ARGB alpha blending (`library_color_alpha`) and alpha inversion (`library_color_alpha_invert`) |
+| System | What it does |
+|--------|--------------|
+| Video | 32bpp LFB framebuffer with VESA resolution from the bootloader, bitmap font rendering, cursor nesting lock, and line scrolling in the terminal library |
+| Font | Terminus 6x12 bitmap glyphs in `kernel/library/font.asm`, metrics in `kernel/library/font/header.asm` |
+| Paging | Boot stage uses 2 MiB pages; the kernel uses 4-level 4 KiB page tables (PML4, PDPT, PD, PT) |
+| Memory | Bitmap physical page allocator and SIMD copy through `macro_copy` (256 B per iteration) |
+| ACPI | RSDP v1/v2 detection, RSDT/XSDT support, MADT parsing for LAPIC and IO-APIC |
+| Scheduling | Round-robin scheduler on the 1024 Hz APIC timer, with per-task flags for active, closed, service, processing, secured, and thread |
+| APIC / SMP | Local APIC timer, IO-APIC routing, SMP bring-up through a real-mode trampoline, IPI startup, per-CPU GDT TSS entries |
+| Drivers | PS/2 keyboard and mouse, RTC, PCI, IDE ATA/ATAPI, Intel 82540EM NIC |
+| Network | 82540EM TX/RX rings and interrupts plus ARP, IPv4, ICMP, TCP, and HTTP on port 80 |
+| IPC | Message pools shared by apps and window manager events |
+| Streams | Per-task input/output streams with reference counts; GC releases closed task streams and cleans up failed launches |
+| VFS | Hierarchical VFS with 285-byte knots, multi-block directories and files, `.` and `..` symlinks, and file remove |
+| Shell | `/bin/shell` with `root@lunaos:<cwd>$`, path-aware `cd`, built-ins, and `/bin` program launch |
+| Services | GC, WM, GUI, network transmit, network service, and HTTP service, started at boot |
+| Color | ARGB alpha blending and inversion through `library_color_alpha` and `library_color_alpha_invert` |
+
+Security reports are covered in [SECURITY.md](SECURITY.md).
 
 ## References
 
-| System | OSDev Wiki |
-|--------|-----------|
-| **x86-64 Long Mode** | [wiki.osdev.org/x86-64](https://wiki.osdev.org/x86-64)  64-bit mode init, CPU modes |
-| **LFB Framebuffer** | [wiki.osdev.org/Drawing_In_a_Linear_Framebuffer](https://wiki.osdev.org/Drawing_In_a_Linear_Framebuffer)  Pixel-based video output |
-| **VGA Fonts** | [wiki.osdev.org/VGA_Fonts](https://wiki.osdev.org/VGA_Fonts)  Bitmap font rendering in graphics mode |
-| **ACPI** | [wiki.osdev.org/ACPI](https://wiki.osdev.org/ACPI)  RSDP, RSDT, XSDT, MADT table parsing |
-| **APIC / IO-APIC** | [wiki.osdev.org/APIC](https://wiki.osdev.org/APIC)  Local APIC, IO-APIC, LVT, interrupt routing |
-| **APIC Timer** | [wiki.osdev.org/APIC_timer](https://wiki.osdev.org/APIC_timer)  One-shot and periodic timer modes |
-| **Paging (x86-64)** | [wiki.osdev.org/Paging](https://wiki.osdev.org/Paging)  4-level paging, PML4, PDPT, PD, PT |
-| **Page Frame Allocation** | [wiki.osdev.org/Page_Frame_Allocation](https://wiki.osdev.org/Page_Frame_Allocation)  Bitmap-based physical allocator |
-| **GDT** | [wiki.osdev.org/GDT_Tutorial](https://wiki.osdev.org/GDT_Tutorial)  Global Descriptor Table setup |
-| **IDT** | [wiki.osdev.org/IDT](https://wiki.osdev.org/IDT)  Interrupt Descriptor Table, gates, vectors |
-| **RTC / CMOS** | [wiki.osdev.org/RTC](https://wiki.osdev.org/RTC)  Real-time clock periodic interrupt (1024 Hz) |
-| **SMP** | [wiki.osdev.org/SMP](https://wiki.osdev.org/SMP)  Symmetric multiprocessing, AP boot sequence |
-| **IPI** | [wiki.osdev.org/IPI](https://wiki.osdev.org/IPI)  Inter-processor interrupts, APIC IPI delivery |
-| **Real Mode** | [wiki.osdev.org/Real_Mode](https://wiki.osdev.org/Real_Mode)  16-bit real mode addressing and BIOS |
-| **Protected Mode** | [wiki.osdev.org/Protected_Mode](https://wiki.osdev.org/Protected_Mode)  32-bit protected mode, GDT, segment protection |
-| **PS/2 Keyboard** | [wiki.osdev.org/PS/2_Keyboard](https://wiki.osdev.org/PS/2_Keyboard)  Scan codes, port communication |
-| **PCI** | [wiki.osdev.org/PCI](https://wiki.osdev.org/PCI)  PCI bus enumeration, configuration space |
-| **Intel 8254x (NIC)** | [wiki.osdev.org/Intel_8254x](https://wiki.osdev.org/Intel_8254x)  Gigabit Ethernet driver interface |
-| **Round-Robin Scheduler** | [wiki.osdev.org/Scheduling_Algorithms](https://wiki.osdev.org/Scheduling_Algorithms)  Scheduling theory, context switching |
-| **Context Switching** | [wiki.osdev.org/Context_Switching](https://wiki.osdev.org/Context_Switching)  Save/restore state, TSS, IRETQ |
-| **SSE / SIMD** | [wiki.osdev.org/SSE](https://wiki.osdev.org/SSE)  Streaming SIMD Extensions, movdqa, movntdq, prefetchnta |
-| **IPC** | [wiki.osdev.org/Inter_Process_Communication](https://wiki.osdev.org/Inter_Process_Communication)  Message passing, shared memory |
-| **VFS** | [wiki.osdev.org/VFS](https://wiki.osdev.org/VFS)  Virtual file system design and inode structures |
+| Topic | Link |
+|-------|------|
+| x86-64 long mode | [wiki.osdev.org/x86-64](https://wiki.osdev.org/x86-64) |
+| Linear framebuffer | [wiki.osdev.org/Drawing_In_a_Linear_Framebuffer](https://wiki.osdev.org/Drawing_In_a_Linear_Framebuffer) |
+| VGA fonts | [wiki.osdev.org/VGA_Fonts](https://wiki.osdev.org/VGA_Fonts) |
+| ACPI | [wiki.osdev.org/ACPI](https://wiki.osdev.org/ACPI) |
+| APIC / IO-APIC | [wiki.osdev.org/APIC](https://wiki.osdev.org/APIC) |
+| APIC timer | [wiki.osdev.org/APIC_timer](https://wiki.osdev.org/APIC_timer) |
+| Paging | [wiki.osdev.org/Paging](https://wiki.osdev.org/Paging) |
+| Page frame allocation | [wiki.osdev.org/Page_Frame_Allocation](https://wiki.osdev.org/Page_Frame_Allocation) |
+| GDT | [wiki.osdev.org/GDT_Tutorial](https://wiki.osdev.org/GDT_Tutorial) |
+| IDT | [wiki.osdev.org/IDT](https://wiki.osdev.org/IDT) |
+| RTC / CMOS | [wiki.osdev.org/RTC](https://wiki.osdev.org/RTC) |
+| SMP | [wiki.osdev.org/SMP](https://wiki.osdev.org/SMP) |
+| IPI | [wiki.osdev.org/IPI](https://wiki.osdev.org/IPI) |
+| Real mode | [wiki.osdev.org/Real_Mode](https://wiki.osdev.org/Real_Mode) |
+| Protected mode | [wiki.osdev.org/Protected_Mode](https://wiki.osdev.org/Protected_Mode) |
+| PS/2 keyboard | [wiki.osdev.org/PS/2_Keyboard](https://wiki.osdev.org/PS/2_Keyboard) |
+| PCI | [wiki.osdev.org/PCI](https://wiki.osdev.org/PCI) |
+| Intel 8254x NIC | [wiki.osdev.org/Intel_8254x](https://wiki.osdev.org/Intel_8254x) |
+| Round-robin scheduler | [wiki.osdev.org/Scheduling_Algorithms](https://wiki.osdev.org/Scheduling_Algorithms) |
+| Context switching | [wiki.osdev.org/Context_Switching](https://wiki.osdev.org/Context_Switching) |
+| SSE / SIMD | [wiki.osdev.org/SSE](https://wiki.osdev.org/SSE) |
+| IPC | [wiki.osdev.org/Inter_Process_Communication](https://wiki.osdev.org/Inter_Process_Communication) |
+| VFS | [wiki.osdev.org/VFS](https://wiki.osdev.org/VFS) |

@@ -1,79 +1,119 @@
 WM - WINDOW MANAGER SERVICE
 File: kernel/service/wm.asm
-Author: arfy slowy
 
 OVERVIEW
-Window manager and compositor: owns the window object list, dirty zones,
-fill operations, and the cursor. Window lifecycle (create, update,
-close, minimize) arrives through IRQ 0x41; mouse and keyboard events
-are routed back to the window owners over IPC.
+The window manager and compositor. It owns the object list, dirty
+zones, fill list, cursor object, and framebuffer object. Apps talk to
+it through interrupt vector 0x41 (KERNEL_WM_IRQ) to create, update,
+minimize, and close windows. Mouse and keyboard events are sent to the
+owning task over IPC.
 
-Started at boot from kernel_init_services_list (position 2, after the
-garbage collector, before the GUI).
+It is started at boot as entry 2 of kernel_init_services_list, right
+after the garbage collector and before the GUI service.
 
-LOOP
+INIT AND LOOP
+kernel/service/wm/init.asm:
+  - stores its own PID in kernel_wm_pid
+  - inverts cursor alpha with color_alpha_invert
+  - points the framebuffer object at the real VRAM (no double buffer)
+  - sets framebuffer width, height, and byte size from the video globals
+  - allocates one page each for the object list, object table, fill
+    list, and zone list
+  - mounts kernel_wm_irq on IDT vector 0x41
+  - sets kernel_wm_semaphore to STATIC_TRUE
+  - waits until at least one object is registered
 
-kernel_wm:
-  init.asm -> fetch own PID, invert cursor alpha, point the framebuffer
-              object at direct VRAM (no double buffering), allocate the
-              object/table/fill/zone list pages, mount IRQ 0x41
-              (kernel_wm_irq), set kernel_wm_semaphore, then wait until
-              the first object is registered
-.loop:
-  call kernel_wm_event       - mouse + keyboard events
-  call kernel_wm_object      - flush objects updated by their owners
-  call kernel_wm_zone        - register dirty zones for them
-  call kernel_wm_fill        - composite all fill fragments
-  call kernel_wm_cursor      - cursor position and rendering
-  call kernel_sleep
-  jmp .loop
+kernel_wm loop:
+  kernel_wm_event   - read keyboard, mouse movement, buttons
+  kernel_wm_object  - flush updated objects and handle object moves
+  kernel_wm_zone    - turn dirty regions into fill fragments
+  kernel_wm_fill    - copy fragments into the framebuffer
+  kernel_wm_cursor  - redraw the cursor when its flush flag is set
+  kernel_sleep      - yield until the next wakeup
+  repeat
 
-WINDOW API (service.asm, KERNEL_WM_IRQ = 0x41)
+WINDOW API (vector 0x41)
+Input AX = command, RSI = pointer to the window structure.
+  KERNEL_WM_WINDOW_close     0x00  delete the window (owner check)
+  KERNEL_WM_WINDOW_create    0x01  allocate, center, register a window
+  KERNEL_WM_WINDOW_update    0x02  sync flush flag and name (owner check)
+  KERNEL_WM_WINDOW_minimize  0x03  toggle visible and request undraw
+CF = 1 on error. create returns the new object ID in RCX.
+Create allocates shared object memory in the kernel, maps it into the
+calling process, assigns an ID, centers the window, inserts it in the
+object list, and makes it the active object. close, update, and
+minimize first verify that the calling PID owns the object.
 
-  KERNEL_WM_WINDOW_close     0x00
-  KERNEL_WM_WINDOW_create    0x01
-  KERNEL_WM_WINDOW_update    0x02
-  KERNEL_WM_WINDOW_minimize  0x03   (toggle visibility)
-
-OBJECT FLAGS (kernel/header/wm.asm — shared with the window owner
-through LIBRARY_BOSU_WINDOW_FLAG_*; the object IS the window structure)
-
-  KERNEL_WM_OBJECT_FLAG_flush     1 << 0   object content updated
-  KERNEL_WM_OBJECT_FLAG_visible   1 << 1   reserved for the GUI
-  KERNEL_WM_OBJECT_FLAG_fixed_xy  1 << 2   fixed on the X,Y axis
-  KERNEL_WM_OBJECT_FLAG_fixed_z   1 << 3   fixed on the Z axis
-  KERNEL_WM_OBJECT_FLAG_fragile   1 << 4   hidden on an LMB/RMB elsewhere
-  KERNEL_WM_OBJECT_FLAG_pointer   1 << 5   cursor-type object
-  KERNEL_WM_OBJECT_FLAG_arbiter   1 << 6   superobject
-  KERNEL_WM_OBJECT_FLAG_undraw    1 << 7   redraw the space beneath it
+OBJECT FLAGS (kernel/header/wm.asm)
+These bits match LIBRARY_BOSU_WINDOW_FLAG_*. The object is the window.
+  flush     1 << 0  content changed, needs redraw
+  visible   1 << 1  window is shown (toggled by minimize)
+  fixed_xy  1 << 2  fixed on the X/Y axes
+  fixed_z   1 << 3  fixed on the Z axis
+  fragile   1 << 4  hide when the user clicks elsewhere
+  pointer   1 << 5  cursor object
+  arbiter   1 << 6  superobject
+  undraw    1 << 7  redraw what is underneath
 
 STRUCTURES (kernel/service/wm/config.asm)
+  KERNEL_WM_OBJECT_NAME_length   31
+  KERNEL_WM_OBJECT_LIST_limit    (page / entry size) - 1
+  KERNEL_WM_FILL_LIST_limit      (page / entry size) - 1
+  KERNEL_WM_ZONE_LIST_limit      (page / entry size) - 1
+  The last slot of each list stays empty as a sentinel.
 
-  KERNEL_WM_OBJECT_NAME_length              31
-  KERNEL_WM_OBJECT_LIST_limit               objects per list page (last slot empty)
-  KERNEL_WM_FILL_LIST_limit                 fills per list page
-  KERNEL_WM_ZONE_LIST_limit                 zones per list page
-  KERNEL_WM_STRUCTURE_OBJECT_LIST_ENTRY     .object_address qword
-  KERNEL_WM_STRUCTURE_FIELD                 .x .y .width .height (word each)
-  KERNEL_WM_STRUCTURE_OBJECT                .field + .address (target buffer)
-  KERNEL_WM_STRUCTURE_OBJECT_EXTRA          .size .flags .id .length .name .pid
-                                            (appended after OBJECT: the window)
-  KERNEL_WM_STRUCTURE_FILL                  .field + .object (+ render state)
-  KERNEL_WM_STRUCTURE_ZONE                  dirty region descriptor
+  KERNEL_WM_STRUCTURE_OBJECT_LIST_ENTRY
+    .object_address  qword
+  KERNEL_WM_STRUCTURE_FIELD
+    .x, .y, .width, .height  words
+  KERNEL_WM_STRUCTURE_OBJECT
+    .field    KERNEL_WM_STRUCTURE_FIELD
+    .address  qword, pointer to the pixel buffer
+  KERNEL_WM_STRUCTURE_OBJECT_EXTRA (appended after OBJECT)
+    .size     dword  buffer size in bytes
+    .flags    word   KERNEL_WM_OBJECT_FLAG_*
+    .id       qword  window ID
+    .length   byte   name length
+    .name     31 bytes
+    .pid      qword  owner PID
+  KERNEL_WM_STRUCTURE_FILL
+    .field   zone rectangle
+    .object  qword, pointer to the source object
+  KERNEL_WM_STRUCTURE_ZONE
+    .field   dirty rectangle
+    .object  qword, pointer to the affected object
 
 SUBFILES
+  config.asm       constants and structures
+  data.asm         semaphores, button/key state, lists, window objects,
+                   cursor pixel data
+  init.asm         boot setup, page allocation, IRQ mount, first object wait
+  event.asm        keyboard read, cursor movement, mouse buttons, dragging
+  object.asm       object insert, table lookup, flush, move, raise, hide, delete
+  zone.asm         dirty zone queue and processing
+  fill.asm         clipped pixel copies from objects to the framebuffer
+  cursor.asm       cursor flush handling
+  keyboard.asm     route keys to the active visible window owner
+  service.asm      kernel_wm_irq window commands
+  ipc.asm          IPC messages for mouse and keyboard events
+  gfx/cursor.data  cursor bitmap included by data.asm
 
-| File | Description |
-|------|-------------|
-| config.asm | Constants, structure definitions, list limits |
-| data.asm | Semaphores (kernel_wm_semaphore, object, arbiter, fill, zone, object id), mouse buttons, keyboard alt, active/selected object pointers |
-| init.asm | Boot init: PID fetch, cursor alpha invert, framebuffer object setup, list page allocation, IRQ 0x41 mount, wait for first object |
-| event.asm | Mouse and keyboard event intake |
-| object.asm | Object registry: insert, flush, find, raise/move |
-| zone.asm | Register dirty regions for updated objects |
-| fill.asm | Composite fills into the framebuffer (alpha blend, clipping) |
-| cursor.asm | Cursor matrix rendering (gfx/cursor.data) |
-| keyboard.asm | Route key presses to the focused window |
-| service.asm | kernel_wm_irq — window create/update/close/minimize (IRQ 0x41) |
-| ipc.asm | Forward mouse/keyboard messages to window owners (kernel_wm_ipc_*) |
-| gfx/cursor.data | Cursor bitmap data |
+FILL BEHAVIOR
+fill.asm clips zones to the screen, copies 32-bit pixels directly to
+VRAM, skips pixels whose high byte is 0xFF (transparent marker), and
+re-queues zones as new fragments if a zone starts outside its source
+object. It is a blitter, not an alpha blender.
+
+ZONE BEHAVIOR
+zone.asm walks dirty zones against the object stack from top to bottom,
+clips each zone around overlapping visible objects, and registers the
+visible fragments on the fill list for the next fill pass.
+
+KEYBOARD AND MOUSE
+event.asm reads driver_ps2_keyboard and the PS/2 mouse position/state.
+Mouse clicks find the object under the cursor, raise it unless fixed_z,
+hide fragile objects, and send KERNEL_IPC_TYPE_MOUSE with the event,
+window ID, and coordinates relative to the window. While the left
+button is held, cursor movement moves the selected object.
+keyboard.asm sends keys to the active object only when it exists and
+has the visible flag set, using KERNEL_IPC_TYPE_KEYBOARD.

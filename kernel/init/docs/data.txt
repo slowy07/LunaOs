@@ -1,123 +1,112 @@
-INIT DATA - STATIC DEFINITIONS
+INIT DATA
 File: kernel/init/data.asm
-Author: arfy slowy
 
 OVERVIEW
-Central data repository for initialization: string constants (task name,
-errors, storage path template), semaphores, the VFS directory/file tables,
-embedded binaries, and the kernel services startup list.
+Static data for boot init: strings, semaphores, counters, the service
+startup list, the VFS directory and file tables, and the embedded app,
+file, boot trampoline, and library images. The file is included before
+kernel_init in kernel/init.asm.
 
-VARIABLE LAYOUT (in assembly order)
+LAYOUT IN FILE ORDER
+  strings and error messages
+  storage IDE path template and drive letter
+  APIC, IO-APIC, SMP, and AP semaphores
+  AP count and highest APIC ID counters
+  kernel_init_services_list (6 services + terminator)
+  kernel_init_vfs_directory_structure (4 directories + terminator)
+  kernel_init_vfs_files (13 files + terminator)
+  incbin data for 11 apps, hostname, welcome.txt, boot, library
 
-+--------------------------------------------+
-| String constants                           |
-| - name ("luna"), error messages,           |
-|   /dev/hd path template (+ letter)         |
-+--------------------------------------------+
-| Semaphores (4 bytes)                       |
-| - apic, ioapic, smp, ap                    |
-+--------------------------------------------+
-| Counters (2 bytes)                         |
-| - ap_count, apic_id_highest                |
-+--------------------------------------------+
-| Services list                              |
-| - gc, wm, gui, tx, network, HTTP           |
-+--------------------------------------------+
-| VFS directory structure                    |
-| - [/bin] [/etc] [/dev] [/var] + 0 byte     |
-+--------------------------------------------+
-| VFS files table                            |
-| - 14 entries + terminator                  |
-|   12 /bin apps + hostname + welcome        |
-+--------------------------------------------+
-| Embedded binaries                          |
-| - 11 apps (incbin "build/*") +             |
-|   hostname + welcome                       |
-+--------------------------------------------+
-| Boot trampoline + support library          |
-| - boot (incbin "build/boot")               |
-| - library (incbin "build/library")         |
-+--------------------------------------------+
+STRINGS
+  kernel_init_string_name / _end
+    KERNEL_name from kernel/config.asm, currently "LunaOs". Used as the
+    kernel task name.
 
-STRING CONSTANTS (kernel/init/data.asm)
+  Error messages for kernel_panic:
+    kernel_init_string_error_memory       "Error: Memory map damaged."
+    kernel_init_string_error_memory_low   "Error: Not enough memory."
+    kernel_init_string_error_acpi_header  "Error: RSDP/XSDP not found."
+    kernel_init_string_error_acpi         "Error: RSDT/XSDT not recognized."
+    kernel_init_string_error_apic         "Error: APIC not found."
+    kernel_init_string_error_ioapic       "Error: I/O APIC not found."
 
-Task name:
-  kernel_init_string_name / _end  - KERNEL_name ("luna"), names the kernel task
+  Storage path template:
+    kernel_init_string_storage_ide_hd_path   "/dev/hd"
+    kernel_init_string_storage_ide_hd_letter "a"
+    kernel_init_string_storage_ide_hd_end    end marker
+    init/storage.asm appends the letter and increments it per drive,
+    giving /dev/hda through /dev/hdd.
 
-Error messages (passed to kernel_panic on fatal init failure):
-  kernel_init_string_error_memory       - "Error: Memory map damaged."
-  kernel_init_string_error_memory_low   - "Error: Not enough memory."
-  kernel_init_string_error_acpi_header  - "Error: RSDP/XSDP not found."
-  kernel_init_string_error_acpi         - "Error: RSDT/XSDT not recognized."
-  kernel_init_string_error_apic         - "Error: APIC not found."
-  kernel_init_string_error_ioapic       - "Error: I/O APIC not found."
-
-Storage path template (init/storage.asm creates /dev/hda, hdb, ...):
-  kernel_init_string_storage_ide_hd_path   - "/dev/hd"
-  kernel_init_string_storage_ide_hd_letter - "a" (incremented per drive)
-  kernel_init_string_storage_ide_hd_end    - end marker
-
-There is no boot-time console output: init runs headless and the first
-visible output comes from the GUI.
+STATE
+  Semaphores (each 1 byte):
+    kernel_init_apic_semaphore
+    kernel_init_ioapic_semaphore
+    kernel_init_smp_semaphore
+    kernel_init_ap_semaphore
+  Counters:
+    kernel_init_ap_count       1 byte, APs that finished init
+    kernel_init_apic_id_highest 1 byte, highest APIC ID seen
 
 SERVICES LIST (kernel_init_services_list)
+Each entry uses KERNEL_INIT_STRUCTURE_SERVICE:
+  +0x00  .pointer  qword   entry point
+  +0x08  .size     qword   code size in bytes
+  +0x10  .length   byte    name length
+  +0x11  .name             name bytes
+The fixed header is 17 bytes, so the next entry is at
+17 + name_length bytes. The list ends with a zero qword.
+init/services.asm walks the list and starts each entry as a kernel
+task with KERNEL_TASK_FLAG_service and the default output stream.
 
- List format: array of KERNEL_INIT_STRUCTURE_SERVICE entries, terminated
- by dq STATIC_EMPTY:
+  Order  Entry                 Name                       Job
+    1    kernel_gc             "garbage collector"        reap closed tasks and windows
+    2    kernel_wm             "window manager"           windows, zones, fills, cursor
+    3    kernel_gui            "graphical user interface" taskbar, clock, GUI IPC
+    4    service_tx            "network transmit"         drain queued frames to NIC TX
+    5    service_network       "network service"          ARP/IPv4/ICMP/TCP receive path
+    6    service_http          "http service"             HTTP responses on port 80
 
-   +0x00  .pointer  resb 8   -- entry point
-   +0x08  .size     resb 8   -- size of service code in bytes
-   +0x10  .length   resb 1   -- name string length
-   +0x11  .name:             -- name string (variable)
-   Entry size: .SIZE = 17 + name length (iterator advances by .SIZE + length)
-
- Order  Module              Name                      Function
- -----  ------              ----                      --------
-   1    kernel_gc           "garbage collector"       Reap finished tasks, close their windows
-   2    kernel_wm           "window manager"          Objects, zones, fills, cursor, window syscalls
-   3    kernel_gui          "graphical user interface" Taskbar, clock, GUI IPC
-   4    service_tx          "network transmit"        Drain queued frames into the NIC TX ring
-   5    service_network     "network service"         IPv4/ARP/ICMP/TCP stack, received frames
-   6    service_http        "http service"            HTTP responses on TCP port 80
-
- Services run as kernel tasks, started sequentially in init/services.asm;
- all six are started at boot.
-
-VFS DIRECTORY STRUCTURE (kernel_init_vfs_directory_structure)
-
-Format: [length_byte][path_bytes] per entry, 0x00 terminator
-
-Entry 1: db 0x04, "/bin"     -> creates /bin directory
-Entry 2: db 0x04, "/etc"     -> creates /etc directory
-Entry 3: db 0x04, "/dev"     -> creates /dev directory
-Entry 4: db 0x04, "/var"     -> creates /var directory
-End:     db STATIC_EMPTY
+VFS DIRECTORY TABLE (kernel_init_vfs_directory_structure)
+Repeated entries of [length byte][path bytes], then a 0 byte:
+  04 "/bin"
+  04 "/etc"
+  04 "/dev"
+  04 "/var"
+  00
 
 VFS FILES TABLE (kernel_init_vfs_files)
+Each entry uses KERNEL_INIT_STRUCTURE_VFS_FILE:
+  +0x00  .data_pointer  qword  pointer to embedded data
+  +0x08  .size          qword  data size in bytes
+  +0x10  .mode          word   KERNEL_VFS_FILE_MODE_* bits
+  +0x12  .length        byte   path length
+  +0x13  .path                 path bytes
+The fixed header is 19 bytes. The table ends with a zero qword.
 
-Format per entry (KERNEL_INIT_STRUCTURE_VFS_FILE):
-+0x00: .data_pointer qword  -- pointer to embedded binary data
-+0x08: .size         qword  -- size of binary data in bytes
-+0x10: .mode         word   -- file mode bits (KERNEL_VFS_FILE_MODE_*)
-+0x12: .length       byte   -- length of path string
-+0x13: .path         var    -- path string (e.g. "/bin/shell")
-Entry size: .SIZE = 19 + path_length
+13 entries, in order:
+  1  /bin/shell       build/shell        user full, group/other exec
+  2  /bin/hello       build/hello        same
+  3  /bin/tm          build/tm           same
+  4  /bin/console     build/console      same
+  5  /bin/ls          build/ls           same
+  6  /bin/cat         build/cat          same
+  7  /bin/lulu        build/lulu         same
+  8  /bin/redia       build/redia        same
+  9  /bin/calculator  build/calculator   same
+ 10  /bin/tetris      build/tetris       same
+ 11  /bin/fetch       build/fetch        same
+ 12  /etc/hostname    fs/etc/hostname    user/other read
+ 13  /var/welcome.txt fs/var/welcome.txt user/other read
 
-Table terminated by dq STATIC_EMPTY
+The data labels are kernel_init_vfs_file_<name> and
+kernel_init_vfs_file_<name>_end. The first 11 use incbin "build/<name>".
+The last two use incbin from fs/.
 
-Entry  Path                Source label (incbin)
------  ----                ---------------------
- 1-11  /bin/{shell, hello, tm, console, ls, cat, lulu,
-           redia, calculator, tetris, fetch}
-       kernel_init_vfs_file_<name> ("build/<name>")
- 13    /etc/hostname       kernel_init_vfs_file_hostname ("fs/etc/hostname")
- 14    /var/welcome.txt    kernel_init_vfs_file_welcome ("fs/var/welcome.txt")
+EMBEDDED IMAGES
+  kernel_init_boot_file / _end
+    incbin "build/boot". SMP AP trampoline. init/smp.asm copies it to
+    0x7000 before sending STARTUP IPIs.
 
-EMBEDDED BINARY: kernel_init_boot_file
-  incbin "build/boot" -- SMP AP boot trampoline
-  Loaded at 0x7000 during SMP init. Contains 16-bit real-mode code
-  that transitions APs to 64-bit long mode.
-
-EMBEDDED BINARY: kernel_init_library_file
-  incbin "build/library" -- support library shared with all processes
-  (init/library.asm maps it into every task)
+  kernel_init_library_file / _end
+    incbin "build/library". Support library. It follows an 8-byte
+    alignment and is mapped at LIBRARY_BASE_address by init/library.asm.

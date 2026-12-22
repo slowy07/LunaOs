@@ -25,7 +25,7 @@ tetris_collision:
 
 .loop:
  ; fetch the current row of the block structure (zero-extended: ah must not
- ; leak into the shifted value — the original mov al, bl left it as garbage)
+ ; leak into the shifted value: the original mov al, bl left it as garbage)
  movzx eax, bl
  and al, STATIC_BYTE_LOW_mask
 

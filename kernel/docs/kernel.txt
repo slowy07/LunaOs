@@ -1,224 +1,112 @@
 KERNEL MAIN
-File: kernel/kernel.asm
-Author: arfy slowy
+File: kernel.asm
 
 OVERVIEW
-The main kernel file ties together all subsystems. The bootloader
-transfers control to 0x100000 already in 64-bit long mode; init runs
-in place (serial, video, memory, paging, ACPI, drivers, services),
-releases the init code pages, then enters the idle loop. No userspace
-exec is performed — the kernel task remains active and halts in `jmp $`.
+The top-level kernel image. It sets up the kernel environment in init,
+frees the init pages, then parks the kernel task in the idle loop.
+There is no userspace /bin/init launch. kernel_init_exec is still
+defined in kernel/data.asm but nothing uses it.
 
-EXECUTION FLOW
+BOOT AND ENTRY
+1. The boot sector loads stage 2 (luna/luna.asm) at 0x1000.
+2. Stage 2 builds the memory map, sets the VESA graphics mode,
+   switches to 64-bit long mode, and jumps to 0x100000.
+3. Stage 2 passes the memory map pointer in EBX and the graphics mode
+   info block pointer in EDX.
+4. The kernel starts at KERNEL_BASE_address (0x100000), includes the
+   shared headers, and enters init.
 
-+------------+     +----------------------+
-| Bootloader | --> | init:                |
-| loads at   |     | 64-bit, org 0x100000 |
-| 0x100000   |     +----------------------+
-+------------+               |
-                             v
-                             +----------------------+
-                             | kernel_init:        |
-                             | serial, video,      |
-                             | memory, stream,     |
-                             | acpi, page, library,|
-                             | gdt, idt, rtc, ps2, |
-                             | ipc, vfs, storage,  |
-                             | network, task,      |
-                             | services, smp       |
-                             +----------------------+
-                                        |
-                                        v
-                             +----------------------+
-                             | clean:              |
-                             | kernel_memory_release|
-                             | (frees init pages)  |
-                             +----------------------+
-                                        |
-                                        v
-                             +----------------------+
-                             | kernel:             |
-                             | kernel_task_active  |
-                             | leave task rotation |
-                             | jmp $ (idle)        |
-                             +----------------------+
+INIT ORDER
+init checks kernel_init_smp_semaphore. The BSP jumps to kernel_init
+while it is STATIC_FALSE. After smp.asm sets it to STATIC_TRUE, APs
+fall through into kernel/init/ap.asm.
 
-BOOT SEQUENCE DETAIL
+kernel_init includes these steps in order:
+  1. serial   - COM1 at 115200 baud, 8N1, FIFO
+  2. video    - save framebuffer address, size, width, height, scanline
+  3. memory   - parse the memory map and build the page bitmap
+  4. stream   - pipe table and default output pipe
+  5. acpi     - find RSDP/XSDP, RSDT/XSDT, MADT; collect CPU and IO-APIC info
+  6. page     - build the kernel PML4 and map RAM, stack, video, APIC, IO-APIC
+  7. library  - map build/library at LIBRARY_BASE_address
+  8. gdt      - GDT, ring 0/3 selectors, and one TSS per CPU
+  9. idt      - exceptions (0-31), syscall gate 0x40, spurious vector 0xFF
+ 10. rtc      - 1024 Hz RTC periodic interrupt and STI
+ 11. ps2      - mouse on IRQ 12, then keyboard on IRQ 1
+ 12. ipc      - allocate the IPC message pool
+ 13. vfs      - root knot, /bin /etc /dev /var, and 13 preloaded files
+ 14. storage  - find the IDE controller and add /dev/hd* block knots
+ 15. network  - detect i82540EM and allocate network tables if present
+ 16. task     - task queue, active task list, kernel task, APIC timer vector
+ 17. services - start gc, wm, gui, tx, network, http as kernel tasks
 
-Step 1: entry at init (kernel.asm, [bits 64], org 0x100000):
-  %include "kernel/init.asm"
-  - Check SMP semaphore (BSP continues init, AP includes ap.asm)
-  - Include init data (strings, services list, VFS tables)
-    and the APIC configuration procedure
+After those steps init calls kernel_init_apic, sets TICR to
+DRIVER_RTC_Hz (1024 Hz), sends an APIC EOI, and includes
+kernel/init/smp.asm to send the SMP INIT/STARTUP IPIs. Then
+kernel/init.asm waits until kernel_init_ap_count + 1 equals
+kernel_apic_count and sets kernel_init_semaphore to STATIC_FALSE.
+kernel_init_smp_semaphore stays STATIC_TRUE.
 
-Step 2: 64-bit init (kernel_init label):
-  - serial.asm: COM1 stdlog init (115200 baud, 8N1, FIFO)
-  - video.asm: Store framebuffer base, resolution, scanline
-  - memory.asm: Parse binary memory map, init page bitmap
-  - stream.asm: Pipe table + default output pipe (stdout/stderr/stdlog)
-  - acpi.asm: Find RSDP/RSDT or XSDP/XSDT, enumerate CPUs
-  - page.asm: Set up PML4, map kernel 1:1/stack/video/APIC
-  - library.asm: Share libraries with all processes
-  - gdt.asm: Null, CS, DS, TSS descriptors
-  - idt.asm: Exceptions (0-31), syscall (0x40 -> kernel_service), spurious (0xFF)
-  - rtc.asm: 1024Hz periodic timer, IRQ 8, sti
-  - ps2.asm: PS/2 mouse + keyboard init (mouse IRQ 12, keyboard IRQ 1)
-  - ipc.asm: IPC message pool allocation
-  - vfs.asm: Root magicknot, /bin + /etc + /dev + /var dirs, preload 11 apps + hostname + welcome
-  - storage.asm: PCI IDE scan, reset, enumerate, VFS /dev/hd* knots
-  - network.asm: PCI NIC detection, i82540EM init
-  - task.asm: First kernel task, mount kernel_task on the APIC timer (vector 0x20)
-  - services.asm: Start gc, wm, gui, tx, network, http kernel services
-
-Step 3: Finalize:
-  - call kernel_init_apic: Full APIC config, TICR = 1024Hz, EOI
-  - smp.asm: Wake application processors via INIT/STARTUP IPI
-  - Wait for all APs (kernel_init_ap_count == kernel_apic_count)
-  - Set kernel_init_semaphore = STATIC_FALSE (init complete)
-
-Step 4: clean: - release init code pages:
-  mov ecx, clean - $$           ; size of init code
-  mov rdi, KERNEL_BASE_address   ; init code base
-  call library_page_from_size    ; convert to page count
-  call kernel_memory_release     ; free pages
-
-Step 5: kernel: - enter idle loop:
-  call kernel_task_active                       ; current task = kernel
-  and word [rdi + KERNEL_TASK_STRUCTURE.flags], ~KERNEL_TASK_FLAG_active
-  jmp $                                         ; idle forever
-
-CPU halts in jmp $ (idle loop). The kernel task remains active
-so the scheduler keeps ticking. Note: CS ring0 spin loop in
-kernel_task removed.
+AFTER INIT
+The .clean label sits on a page boundary. init frees every page from
+KERNEL_BASE_address up to .clean with kernel_memory_release. The
+kernel label then runs kernel_task_active, clears the kernel task's
+active flag, and waits in jmp $. The scheduler keeps handling IPIs and
+timer interrupts, so the other tasks continue running.
 
 MEMORY LAYOUT
+0x0000000000100000  KERNEL_BASE_address
+                    init code, AP init, init data, embedded apps,
+                    boot trampoline, and the support library
+             .clean page-aligned end of init
+                    kernel idle code, core modules, drivers, services
+             kernel_end page-aligned end of the image
 
-+0x0000000000100000  KERNEL_BASE_address
-+--------------------+
-|                    |  init: (kernel entry, 64-bit)
-|                    |  kernel/init.asm includes:
-|                    |    - ap.asm, data.asm, apic.asm
-|                    |    - serial.asm, video.asm, memory.asm
-|                    |    - stream.asm, acpi.asm, page.asm
-|                    |    - library.asm, gdt.asm, idt.asm
-|                    |    - rtc.asm, ps2.asm, ipc.asm, vfs.asm
-|                    |    - storage.asm, network.asm, task.asm
-|                    |    - services.asm, smp.asm
-+--------------------+  <-- align STATIC_PAGE_SIZE_byte
- | clean:             |  release init pages via kernel_memory_release
-| kernel:            |  kernel_task_active, set flags, jmp $ idle
-+--------------------+
-| kernel/macro/      |  lock.asm, debug.asm, copy.asm
-+--------------------+
-| kernel/debug.asm   |  Debug mode handler (regs, memory, task, page, assembly stub)
-+--------------------+
-| kernel/ipc.asm     |  Inter-process communication
-| kernel/panic.asm   |  Panic handler
-| kernel/page.asm    |  Page table management
-| kernel/memory.asm  |  Physical memory allocator
-| kernel/video.asm   |  Framebuffer output
-| kernel/apic.asm    |  Local APIC
-| kernel/io_apic.asm |  IO-APIC
-| kernel/data.asm    |  GDT, TSS, IDT headers
-| kernel/idt.asm     |  Interrupt handlers (exception strings)
-| kernel/task.asm    |  Task scheduler (debug semaphore)
-| kernel/vfs.asm     |  Virtual file system
-| kernel/exec.asm    |  Process execution (error propagation)
-| kernel/service.asm |  Syscall dispatcher (vector 0x40)
-+--------------------+
-| kernel/driver/     |  rtc.asm, ps2.asm, pci.asm,
-|                    |  network/i82540em.asm,
-|                    |  storage/ide.asm,
-|                    |  serial.asm (COM1 init + string send)
-+--------------------+
-| kernel/service/    |  gc.asm, http.asm, tx.asm,
-|                    |  network.asm (+ arp, icmp, tcp, checksum, config, data, wrap),
-|                    |  wm.asm (+ config, cursor, data, event, fill, gfx,
-|                    |  init, ipc, keyboard, object, service, zone),
-|                    |  gui.asm (+ clock, config, data, event, init,
-|                    |  ipc, ipc/wm.asm, taskbar)
-+--------------------+
-| library/           |  color.asm, input.asm, page_align_up.asm,
-|                    |  page_from_size.asm, string_*.asm,
-|                    |  font.asm + font/header.asm (JetBrains Mono, 6x12px),
-|                    |  bosu.asm (+ data, header)
-+--------------------+
-kernel_end:
+0x00000000000FE000  KERNEL_STACK_address (8 KiB kernel stack)
+0x00000000000FF000  KERNEL_STACK_pointer (initial RSP)
+0x0000000000100000  kernel start
+0x0000100000000000  SOFTWARE_BASE_address (userspace code)
+0x0000700000000000  SOFTWARE_STACK_pointer (stack top) and
+                    LIBRARY_BASE_address (mapped support library)
 
-Kernel RAM is mapped 1:1 (identity) from KERNEL_BASE_address; the kernel
-stack lives at KERNEL_STACK_address (just below 1 MB), video and APIC
-registers are mapped at their physical addresses.
+Kernel RAM is mapped 1:1 from KERNEL_BASE_address. Video memory and
+the APIC registers are mapped at their physical addresses with the
+page flags set in kernel/init/page.asm.
 
-LOAD ORDER (in include sequence)
+INCLUDED MODULES
+The kernel image pulls in:
+  kernel/init.asm and kernel/init/*
+  kernel/apic.asm, kernel/data.asm, kernel/exec.asm, kernel/idt.asm,
+  kernel/io_apic.asm, kernel/ipc.asm, kernel/memory.asm, kernel/page.asm,
+  kernel/panic.asm, kernel/task.asm, kernel/vfs.asm, kernel/service.asm,
+  kernel/sleep.asm, kernel/stream.asm
+  kernel/driver/network/i82540em.asm, kernel/driver/pci.asm,
+  kernel/driver/ps2.asm, kernel/driver/rtc.asm, kernel/driver/serial.asm
+  kernel/debug.asm
+  kernel/driver/storage/ide.asm
+  kernel/service/gc.asm, gui.asm, http.asm, network.asm, tx.asm, wm.asm
+  kernel/library/page_align_up.asm and page_from_size.asm
 
- [config.asm] -> [kernel/config.asm] -> [macro/apic.asm]
-        |
-        v
- [kernel/init.asm]  (32-bit entry, transitions to 64-bit)
-        |
-        v
- [macro/lock.asm]
- [macro/debug.asm]
- [macro/copy.asm]
-        |
-        v
- [kernel/debug.asm]
-        |
-        v
- [kernel/ipc.asm]
- [kernel/panic.asm]
- [kernel/page.asm]
- [kernel/memory.asm]
- [kernel/video.asm]
- [kernel/apic.asm]
- [kernel/io_apic.asm]
- [kernel/data.asm]
- [kernel/idt.asm]
- [kernel/task.asm]     (KERNEL_TASK_STRUCTURE, task naming)
- [kernel/vfs.asm]
- [kernel/exec.asm]
- [kernel/service.asm]
-        |
-        v
- [kernel/library/font.asm]
-        |
-        v
- [kernel/driver/rtc.asm]
- [kernel/driver/ps2.asm]
- [kernel/driver/pci.asm]
- [kernel/driver/network/i82540em.asm]
- [kernel/driver/storage/ide.asm]
- [kernel/driver/serial.asm]
-        |
-        v
- [kernel/service/gc.asm]
- [kernel/service/http.asm]
- [kernel/service/tx.asm]
- [kernel/service/network.asm]
-  [kernel/service/wm.asm]
-  [kernel/service/gui.asm]
-        |
-        v
-  [library/color.asm]
- [library/input.asm]
- [library/page_align_up.asm]
- [library/page_from_size.asm]
- [library/string_compare.asm]
- [library/string_cut.asm]
- [library/string_digits.asm]
- [library/string_to_integer.asm]
- [library/string_trim.asm]
- [library/string_word_next.asm]
-        |
-        v
- kernel_end:
+HEADERS AND LIBRARY
+kernel/header.asm includes config.asm, kernel/config.asm, the IPC,
+library, service, stream, task, VFS, and WM headers, the kernel macros,
+and the bosu, font, and terminal headers.
 
-CONFIGURATION CONSTANTS
+The support library is built separately from kernel/library.asm. It
+contains the font, terminal, color, input, bosu, bresenham, xorshift32,
+and string helpers. It is embedded in the kernel as
+kernel_init_library_file, then mapped at LIBRARY_BASE_address.
 
-KERNEL_BASE_address         0x0000000000100000  (1MB, kernel load address)
-KERNEL_STACK_address        KERNEL_BASE_address - 8 KiB (kernel/init stack)
-KERNEL_STACK_pointer        KERNEL_STACK_address + 4 KiB
-SOFTWARE_BASE_address       0x0000100000000000  (userspace code base)
+The font is Terminus 6x12 in kernel/library/font.asm. Its dimensions
+are in kernel/library/font/header.asm. The kernel also includes
+page_align_up and page_from_size directly so init and kernel code can
+use them.
 
-kernel_init_exec ("/bin/init") is defined in kernel/data.asm but unused;
-the kernel no longer spawns userspace directly.
+CONFIG CONSTANTS
+KERNEL_BASE_address    0x0000000000100000
+KERNEL_STACK_address   0x00000000000FE000 (KERNEL_BASE_address - 8 KiB)
+KERNEL_STACK_pointer   0x00000000000FF000
+KERNEL_STACK_SIZE_byte 8192
+SOFTWARE_BASE_address  0x0000100000000000
+SOFTWARE_STACK_pointer 0x0000700000000000
+KERNEL_name            "LunaOs"

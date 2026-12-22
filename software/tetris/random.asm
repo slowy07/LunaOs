@@ -21,7 +21,7 @@ tetris_random_block:
  mov dword [tetris_seed], eax
 
  ; return a value from the range of the number of available blocks
- xor edx, edx ; the dividend is rdx:rax — rdx must be 0
+ xor edx, edx ; the dividend is rdx:rax, so rdx must be 0
  div qword [tetris_limit]
 
  ; remember the drawn piece index (for its color) and its full pattern
@@ -52,7 +52,7 @@ tetris_random_model:
  macro_library LIBRARY_STRUCTURE_ENTRY.xorshift32
 
  ; return a value from the range of the number of available patterns
- xor edx, edx ; rdx still holds the previous remainder — quotient would overflow
+ xor edx, edx ; rdx still holds the previous remainder, quotient would overflow
  div qword [tetris_limit_model]
 
  ; modify

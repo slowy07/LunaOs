@@ -29,7 +29,7 @@ TETRIS_PANEL_LABEL_MAX_char equ 11 ; 70 px / 6 px font
 TETRIS_LABEL_PREFIX_length equ 6   ; "SCORE ", "LINES ", "LEVEL "
 
 ; declared window = header + content; Bosu adds 2 * border thickness itself
-; and sizes the data buffer from THIS number — it must equal the element
+; and sizes the data buffer from THIS number. It must equal the element
 ; extent, or draws run past the buffer (the skeleton's 140 overran by 17 rows)
 TETRIS_WINDOW_WIDTH_pixel equ TETRIS_PLAYGROUND_WIDTH_pixel + TETRIS_PANEL_WIDTH_pixel
 TETRIS_WINDOW_HEIGHT_pixel equ LIBRARY_BOSU_HEADER_HEIGHT_pixel + TETRIS_PLAYGROUND_HEIGHT_pixel

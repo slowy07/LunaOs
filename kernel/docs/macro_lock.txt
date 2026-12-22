@@ -1,43 +1,51 @@
-MACRO LOCK - SEMAPHORE LOCK
+MACRO LOCK - SEMAPHORE SPINLOCK
 File: kernel/macro/lock.asm
-Author: arfy slowy
 
 OVERVIEW
-Spinlock semaphore macro. Replaces the former macro_close (renamed for
-clarity). Atomically acquires a lock on a byte-aligned memory location
-using lock xchg.
+macro_lock is a small spinlock macro for one-byte semaphores. It was
+previously named macro_close. It spins while the byte is STATIC_TRUE
+(0x00), using xchg on the memory byte (atomic on x86 without an
+explicit lock prefix) so only one core can take it.
 
 USAGE
+  macro_lock address, offset
 
- macro_lock address, offset
-
-Parameters:
-  address - base address of the semaphore byte
-  offset  - byte offset from address (typically 0)
+  address  base address of the semaphore byte
+  offset   byte offset added to address (usually 0)
 
 IMPLEMENTATION
-
- %MACRO macro_lock 2
- push rax
+  %macro macro_lock 2
+  push rax
 
 .1:
- mov al, STATIC_TRUE
- lock xchg byte [%1 + %2], al
- test al, al
- jz .1
+  mov al, STATIC_TRUE
+  %ifidn %1, rbx
+  xchg byte [%1 + %2], al
+  %else
+  xchg byte [rel %1 + %2], al
+  %endif
+  test al, al
+  jz .1
 
- pop rax
- %ENDMACRO
+  pop rax
+  %endmacro
 
-The macro spins (busy-waits) until the semaphore byte is STATIC_FALSE,
-then atomically sets it to STATIC_TRUE. Uses lock xchg to guarantee
-atomicity across all cores.
+STATIC_TRUE is 0x00 and STATIC_FALSE is 0x01. The macro loads AL = 0
+and exchanges it with the semaphore. If the old value was 0 (already
+locked), AL becomes 0, test al, al sets ZF, and the loop retries. If
+the old value was 1 (free), the exchange stores 0 and AL becomes 1, so
+the loop ends. Release is a plain write of STATIC_FALSE to the byte;
+the macro itself does not unlock.
 
 CALLERS
-  kernel_ipc_semaphore     in kernel/ipc.asm
-  kernel_memory_lock_semaphore  in kernel/memory.asm
-  kernel_wm_object_semaphore in kernel/service/wm/data.asm
-  kernel_task_pid_semaphore in kernel/task.asm
-  kernel_vfs_semaphore     in kernel/vfs.asm
-  service_network_port_semaphore in kernel/service/network/tcp.asm
-  Various service and library locks
+  kernel_vfs_semaphore              kernel/vfs.asm
+  kernel_task_pid_semaphore         kernel/task.asm
+  kernel_memory_lock_semaphore      kernel/memory.asm
+  kernel_ipc_semaphore              kernel/ipc.asm
+  kernel_stream_semaphore           kernel/stream.asm
+  kernel_wm_object_semaphore        kernel/service/wm/object.asm and
+                                    kernel/service/gui/taskbar.asm
+  kernel_wm_object_id_semaphore     kernel/service/wm/object.asm
+  kernel_wm_zone_semaphore          kernel/service/wm/zone.asm
+  service_network_port_semaphore    kernel/service/network/tcp.asm
+  plus per-stream locks in kernel/stream.asm

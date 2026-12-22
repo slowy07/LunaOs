@@ -1,108 +1,67 @@
-VFS - INITIALIZATION
+VFS INIT
 File: kernel/init/vfs.asm
-Author: arfy slowy
 
 OVERVIEW
-Boot-time Virtual File System initialization. Allocates the root
-magicknot, creates predefined directories (/bin, /etc, /dev, /var),
-and preloads 11 applications plus /etc/hostname and /var/welcome.txt
-from embedded data into VFS regular file knots.
+Builds the initial in-memory VFS during boot. It creates the root knot
+and directory page, adds /bin, /etc, /dev, and /var, then loads 11
+applications plus /etc/hostname and /var/welcome.txt from embedded data.
 
-STRUCTURE
+FILE TABLE ENTRY
+KERNEL_INIT_STRUCTURE_VFS_FILE (19-byte header plus path bytes):
+  +0x00  .data_pointer  qword  pointer to the embedded bytes
+  +0x08  .size          qword  size in bytes
+  +0x10  .mode          word   mode bits
+  +0x12  .length        byte   path length
+  +0x13  .path                 path bytes, not null-terminated
+The next entry is at 19 + path_length bytes. A zero qword ends the list.
 
-KERNEL_INIT_STRUCTURE_VFS_FILE (19 + path bytes):
-+0x00: .data_pointer  qword  -- pointer to binary data
-+0x08: .size          qword  -- size in bytes
-+0x10: .mode          word   -- file mode bits (KERNEL_VFS_FILE_MODE_*)
-+0x12: .length        byte   -- path string length
-+0x13: .path          var    -- path string (e.g. "/bin/shell")
-.SIZE = 19 (path bytes follow; iterator advances by .SIZE + length)
+FLOW OF kernel_init_vfs
+  1. Allocate one page for the root directory.
+     On failure jump to kernel_panic_memory.
+     Clear the page with kernel_page_drain and store the pointer in
+     kernel_vfs_magicknot + KERNEL_VFS_STRUCTURE_KNOT.data.
+  2. Call kernel_vfs_dir_symlinks with RDI = RSI = kernel_vfs_magicknot.
+     This adds "." and ".." to root, both pointing back to root.
+  3. Walk kernel_init_vfs_directory_structure:
+       - read the length byte; 0 means the directory list is done
+       - push length and path pointer
+       - call kernel_vfs_path_resolve
+       - set DL = KERNEL_VFS_FILE_TYPE_directory
+       - call kernel_vfs_file_touch
+       - pop and skip to the next entry
+     This creates /bin, /etc, /dev, and /var. Each touch also creates
+     its own "." and ".." links.
+  4. Walk kernel_init_vfs_files:
+       - a zero qword ends the table
+       - save the entry pointer
+       - load path length and set DL = KERNEL_VFS_FILE_TYPE_regular_file
+       - resolve the path, then call kernel_vfs_file_touch
+       - reload the entry pointer, load .size and .data_pointer
+       - call kernel_vfs_file_append to fill the file
+       - advance by 19 + path_length and continue
 
-PROCEDURE FLOW
+Only the root page allocation is checked; later calls assume the VFS
+allocation helpers have enough memory.
 
-kernel_init_vfs
-  |
-  +-- Step 1: Allocate root directory page
-  |     call kernel_memory_alloc_page
-  |     jc   kernel_panic_memory
-  |     call kernel_page_drain
-  |     mov  [kernel_vfs_magicknot + KNOT.data], rdi
-  |
-  +-- Step 2: Create root . and ..
-  |     mov  rdi, kernel_vfs_magicknot
-  |     mov  rsi, rdi
-  |     call kernel_vfs_dir_symlinks
-  |
-  +-- Step 3: Directory creation loop
-  |     rsi = kernel_init_vfs_directory_structure
-  |     |
-  |     +-- .dir: read length byte
-  |     |     if 0, jump to .next (file preloading)
-  |     |     increment rsi past length byte
-  |     |     push rcx, rsi
-  |     |     call kernel_vfs_path_resolve
-  |     |     mov  dl, KERNEL_VFS_FILE_TYPE_directory
-  |     |     call kernel_vfs_file_touch
-  |     |     pop rsi, rcx
-  |     |     rsi += length (skip path string)
-  |     |     jmp .dir (next entry)
-  |     |
-  |     +-- Creates: /bin, /etc, /dev, /var
-  |
-  +-- Step 4: File preloading loop
-        rsi = kernel_init_vfs_files
-        |
-        +-- .file: cmp [rsi], STATIC_EMPTY
-              if 0, jump to .end (done)
-              push rsi (save entry pointer)
-              mov  cl, [rsi + KERNEL_INIT_STRUCTURE_VFS_FILE.length]
-              mov  dl, KERNEL_VFS_FILE_TYPE_regular_file
-              lea  rsi, [rsi + KERNEL_INIT_STRUCTURE_VFS_FILE.path]
-              call kernel_vfs_path_resolve
-              call kernel_vfs_file_touch      (create file knot)
-              mov  rsi, [rsp]                 (restore entry ptr)
-              mov  rcx, [rsi + KERNEL_INIT_STRUCTURE_VFS_FILE.size]
-              mov  rsi, [rsi + KERNEL_INIT_STRUCTURE_VFS_FILE.data_pointer]
-              call kernel_vfs_file_append     (write data)
-              pop  rsi
-              mov  cl, [rsi + KERNEL_INIT_STRUCTURE_VFS_FILE.length]
-              lea  rsi, [rsi + rcx + KERNEL_INIT_STRUCTURE_VFS_FILE.SIZE]
-              jmp  .file
-        |
-        +-- Preloads:
-              /bin/*       <- kernel_init_vfs_file_* (11 applications, incbin "build/*")
-              /etc/hostname  <- kernel_init_vfs_file_hostname (incbin "fs/etc/hostname")
-              /var/welcome.txt <- kernel_init_vfs_file_welcome (incbin "fs/var/welcome.txt")
+PRELOADED FILES
+  /bin/shell, /bin/hello, /bin/tm, /bin/console, /bin/ls, /bin/cat,
+  /bin/lulu, /bin/redia, /bin/calculator, /bin/tetris, /bin/fetch
+  /etc/hostname
+  /var/welcome.txt
 
-DATA FLOW
+Embedded data comes from build/<app>, fs/etc/hostname, and
+fs/var/welcome.txt via labels in kernel/init/data.asm.
 
-init/data.asm                   init/vfs.asm
-+-------------+                 +---------------------+
-| VFS dirs:   | --- [rsi] -->   | .dir loop:          |
-| /bin /etc   |                 | path_resolve + touch |
-| /dev /var   |                 +---------------------+
-+-------------+
-
-+-------------+                 +---------------------+
-| VFS files:  | --- [rsi] -->   | .file loop:         |
-| 11 apps +   |                 | path_resolve + touch|
-| 2 data files|                 | + append(data)      |
-+-------------+                 +---------------------+
-       |
-       | (data pointers)
-       v
-+------------------------------+
-| Embedded binaries:           |
-| kernel_init_vfs_file_* (12)  |
-| kernel_init_vfs_file_hostname   |
-| kernel_init_vfs_file_welcome    |
-+------------------------------+
+ORDER
+kernel_init runs this after init/ipc.asm and before init/storage.asm.
+Storage later adds block device knots under /dev.
 
 DEPENDENCIES
-
-Called from:   kernel/init.asm (step 16, after ipc, before storage)
-Depends on:    kernel_memory_alloc_page, kernel_page_drain,
-               kernel_vfs_dir_symlinks, kernel_vfs_path_resolve,
-               kernel_vfs_file_touch, kernel_vfs_file_append
-Data from:     kernel/init/data.asm (kernel_init_vfs_directory_structure,
-               kernel_init_vfs_files, kernel_init_vfs_file_*)
+  kernel_memory_alloc_page
+  kernel_page_drain
+  kernel_vfs_dir_symlinks
+  kernel_vfs_path_resolve
+  kernel_vfs_file_touch
+  kernel_vfs_file_append
+  kernel_init_vfs_directory_structure
+  kernel_init_vfs_files

@@ -56,7 +56,7 @@ tetris_draw:
  push r13
  push r14
 
- ; r8/r9 are the live piece position — keep copies before they become
+ ; r8/r9 are the live piece position; keep copies before they become
  ; fill arguments (the cell loops below reuse r8/r9 freely)
  mov r13, r8
  mov r14, r9
@@ -119,7 +119,7 @@ tetris_draw:
  mov rdx, r14
  add rdx, rcx ; platform row of this pattern row
  cmp rdx, TETRIS_PLAYGROUND_HIDDEN_brick
- jb short .piece_next ; hidden rows live above the header — never draw them
+ jb short .piece_next ; hidden rows live above the header, never draw them
 
  xor ebx, ebx ; cell 0..3
 .piece_col:
@@ -143,7 +143,7 @@ tetris_draw:
  mov r10, TETRIS_BRICK_WIDTH_pixel
  mov r11, TETRIS_BRICK_HEIGHT_pixel
  movzx eax, byte [tetris_brick_piece]
- mov rdi, tetris_bricks_color ; rdi (column) is dead here — register base again
+ mov rdi, tetris_bricks_color ; rdi (column) is dead here, register base again
  mov r12d, dword [rdi + rax * 4]
  call tetris_fill
 

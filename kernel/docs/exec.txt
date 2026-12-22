@@ -1,134 +1,93 @@
 EXEC - PROCESS EXECUTION
 File: kernel/exec.asm
-Author: arfy slowy
 
 OVERVIEW
-Loads and executes a flat binary userspace process from a VFS file
-knot. Creates an isolated address space using a dedicated PML4 table
-with ring-3 accessible code and a ring-0-only kernel context stack.
-Sets up an iretq frame on the parent task's context stack for ring-3
-return. Propagates errors from page operations back to the caller via
-the carry flag.
+kernel_exec loads a flat binary from a VFS regular file into a new
+process with its own PML4. The process gets user code, a one-page user
+stack with the arguments at the top, a kernel-only binary memory map
+page, and a kernel-only context stack. It builds an IRETQ frame so the
+scheduler can enter ring 3 at SOFTWARE_BASE_address.
 
-PROCEDURE FLOW
+INPUTS AND OUTPUTS
+  RCX = program name length (does not include arguments)
+  RSI = program name followed by arguments
+  RDI = VFS KNOT of the file to load
+  R8  = argument size in bytes, maximum one page (4096)
+  Output:
+    CF  = 1 on error, RAX = error code (KERNEL_ERROR_memory_low = 1)
+    CF  = 0 on success, RCX = new PID, RDI = task structure pointer
 
-kernel_exec(RCX=name length, RSI=name+args, RDI=VFS knot, R8=args size)
+FLOW
+  1. Read knot.size, convert to page count with library_page_from_size,
+     and save that count in R12.
+  2. Reject R8 > 4096 with KERNEL_ERROR_memory_low.
+  3. Reserve code pages + 15 pages with kernel_page_secure. The extra
+     pages cover the process structures and the task queue serpentine.
+  4. Allocate and clear a PML4 with kernel_memory_alloc_page and
+     kernel_page_drain. Save it in R11 and count it as paged.
+  5. Map the code area at SOFTWARE_BASE_address with available, write,
+     and user flags.
+  6. Map the process binary memory map right after the code area. It is
+     kernel-only and one page. Save its virtual address in R13, clear it,
+     and mark the code pages plus the map page as used.
+  7. Map one user page at KERNEL_TASK_STACK_address (SOFTWARE_STACK_pointer
+     - 0x1000). Copy arguments to the top:
+       - align the start down to 8 bytes
+       - store the argument size qword at RSP
+       - copy the argument bytes right after it
+     Save the resulting RSP in R14.
+  8. Map the two-page kernel context stack ending at SOFTWARE_BASE_address
+     (KERNEL_STACK_SIZE_byte = 8 KiB), kernel-only.
+  9. Call kernel_page_merge to copy the kernel PML4 entries into the new
+     PML4.
+ 10. Build the IRETQ frame on the context stack page:
+       +0x00 RIP    = SOFTWARE_BASE_address
+       +0x08 CS     = KERNEL_STRUCTURE_GDT.cs_ring3 | 0x03
+       +0x10 RFLAGS = KERNEL_TASK_EFLAGS_default
+       +0x18 RSP    = R14
+       +0x20 SS     = KERNEL_STRUCTURE_GDT.ds_ring3 | 0x03
+ 11. Switch CR3 to the new PML4, read the file into SOFTWARE_BASE_address
+     with kernel_vfs_file_read, then restore the parent CR3.
+ 12. Call kernel_task_add with the task name from the VFS KNOT and the
+     initial stack pointer below SOFTWARE_BASE_address. On success it
+     returns the PID in RCX and task pointer in RDI.
+ 13. Save the task memory size in pages: code pages + map page + stack
+     page. Also save the binary memory map pointer (with the high kernel
+     mapping mask added) and its size in the task entry.
+ 14. Return the reserved-but-unused page count to the free count and
+     subtract it from the reserved count.
+ 15. Return PID and task pointer to the caller. The caller (PROCESS_run)
+     sets up streams and marks the task active.
 
-+-------+-------------------------------------------------------------+
-| Step  | Operation                                                   |
-+-------+-------------------------------------------------------------+
-|  1    | rcx = knot.size -> library_page_from_size (r12 = code size) |
-|  2    | args size <= 1 page, else error (KERNEL_ERROR_memory_low)    |
-|  3    | rcx += 15 -> kernel_page_secure (reserve physical pages)    |
-|  4    | kernel_memory_alloc_page + kernel_page_drain (new PML4, r11)|
-|  5    | Map the code area at SOFTWARE_BASE_address (user-accessible)|
-|  6    | Map the process binary memory map behind the code           |
-|      |   (kernel-only), clear it and mark the taken pages          |
-|      |   (kernel_memory_secure; r13 = map address)                 |
-|  7    | Map the process stack at KERNEL_TASK_STACK_address          |
-|      |   (1 page, user), copy the arguments to its top (r14 = RSP)|
-|  8    | Map the kernel context stack at                             |
-|      |   SOFTWARE_BASE_address - 8 KiB (2 pages, kernel-only)      |
-|  9    | kernel_page_merge — copy the kernel PML4 entries            |
-| 10    | Build the iretq frame on the parent task context stack:     |
-|       |    [RIP]   = SOFTWARE_BASE_address                  (+0x00)|
-|       |    [CS]    = KERNEL_STRUCTURE_GDT.cs_ring3 | 0x03    (+0x08)|
-|       |    [RFLAGS]= KERNEL_TASK_EFLAGS_default             (+0x10)|
-|       |    [RSP]   = r14 (process stack top)               (+0x18)|
-|       |    [SS]    = KERNEL_STRUCTURE_GDT.ds_ring3 | 0x03    (+0x20)|
-| 11    | Switch CR3, kernel_vfs_file_read into SOFTWARE_BASE_address,|
-|       |   restore CR3                                               |
-| 12    | kernel_task_add (name from the knot, rbx = task stack)       |
-| 13    | Record task memory size and binary memory map pointer        |
-| 14    | Release the unused reserved pages                           |
-| 15    | Return: RCX = PID, RDI = task structure pointer             |
-+-------+-------------------------------------------------------------+
+REGISTER SAVE ORDER
+  Push: rdx, rsi, rbp, r8, r11, r12, r13, r14, rax, rbx, rcx, rdi
+  Pop:  rdi, rcx, rbx, rax, r14, r13, r12, r11, r8, rbp, rsi, rdx
+  Results are written into the saved slots before the pops.
 
-REGISTER SAVE ORDER (push/pop)
-  push: rdx, rsi, rbp, r8, r11, r12, r13, r14, rax, rbx, rcx, rdi
-  pop:  rdi, rcx, rbx, rax, r14, r13, r12, r11, r8, rbp, rsi, rdx
-  Note: results are returned by overwriting the saved slots before the
-        pops (PID -> rcx slot, task pointer -> rdi slot, error -> deeper
-        preserved slot).
-
-PAGE TABLE HIERARCHY (4-level paging)
-
-                    CR3
-                     |
-                     v
- [ PML4 Table ] -- 512 entries x 8 bytes = 4K page
-   entry[i] --> PDPT physical address + flags
-                     |
-                     v
- [ PDP Table ]  -- 512 entries x 8 bytes = 4K page
-   entry[i] --> PD physical address + flags
-                     |
-                     v
- [ PD Table ]   -- 512 entries x 2MB pages = 1GB range
-   entry[i] --> PT physical address + flags  (4K pages)
-   entry[i] --> 2MB page addr + flags        (huge page)
-                     |
-                     v
- [ PT Table ]   -- 512 entries x 4K pages = 2MB range
-   entry[i] --> 4K page physical address + flags
-
-PROCESS VIRTUAL ADDRESS SPACE
-
-0x0000700000000000  SOFTWARE_STACK_pointer
-+------------------------------------------+
-| Process stack (1 page, args at top) [U]  |  ring-3 RSP starts here
-+------------------------------------------+
-0x0000100000001000  (behind the code area)
-| Process binary memory map      [kernel]  |  1 page, not user-accessible
-+------------------------------------------+
+PROCESS ADDRESS SPACE
+0x0000700000000000  SOFTWARE_STACK_pointer (stack top, exclusive)
+0x00006FFFFFFFFFF000  Process stack, 1 page, user RW, args at top
 0x0000100000000000  SOFTWARE_BASE_address
-| Userspace code (from VFS file)   [U RW]  |  ring-3, RIP starts here
-+------------------------------------------+
+                      User code loaded from the VFS file, user RW
+                      Binary memory map page follows the code,
+                      kernel-only
+0x00000FFFFFFFFE000  Kernel context stack, 2 pages, kernel-only,
+                      ends at SOFTWARE_BASE_address
 
-0x00000FFFFFFFE000  SOFTWARE_BASE_address - 8 KiB
-+------------------------------------------+
-| Kernel context stack (2 pages) [kernel]  |  ring-0 only
-+------------------------------------------+
+The new PML4 is merged with the kernel PML4, so kernel mappings are
+present in the process address space too.
 
-Note: the new PML4 is merged with the kernel's via kernel_page_merge,
-so the process sees the kernel mappings alongside its own.
+CALLING CONVENTION DETAILS
+  Argument bytes passed to the program are preceded by their size as a
+  qword at the process RSP. Keep R8 <= 4096.
 
-IRETQ FRAME LAYOUT (on the parent task's context stack)
-
-+0x00: RIP     = SOFTWARE_BASE_address
-+0x08: CS      = KERNEL_STRUCTURE_GDT.cs_ring3 | 0x03
-+0x10: RFLAGS  = KERNEL_TASK_EFLAGS_default
-+0x18: RSP     = process stack top (arguments, then their size)
-+0x20: SS      = KERNEL_STRUCTURE_GDT.ds_ring3 | 0x03
-
-When the scheduler switches to this task and iretq executes, the CPU
-pops these values, entering ring-3 with CS/RPL=3, SS/RPL=3, and starts
-executing at SOFTWARE_BASE_address.
-
-CALLING CONVENTION
-
-Inputs:
-  RCX - Number of characters in the program name
-  RSI - Pointer to the program name together with the arguments
-  RDI - Pointer to the VFS knot of the file to load (regular file)
-  R8  - Size of the arguments in Bytes (maximum one page)
-
-Outputs:
-  CF  = 1 on error (only error: KERNEL_ERROR_memory_low = 0x0001,
-        defined in kernel/config.asm)
-  RCX - PID of the newly created process, or 0 on failure
-  RDI - Pointer to the task structure, or 0 on failure
-
-Error handling: every critical call (page_secure, page_map_logical,
-vfs_file_read, task_add) is followed by `jc .error`.
-
-Dependencies:
-  library_page_from_size    - Convert byte size to page count
-  kernel_page_secure        - Reserve physical pages
-  kernel_memory_alloc_page  - Allocate a zeroed PML4 page
-  kernel_page_drain         - Zero a page (after allocation)
-  kernel_memory_secure      - Mark pages as used in a binary memory map
-  kernel_page_map_logical   - Map a virtual address range
-  kernel_page_merge         - Copy kernel PML4 entries into new table
-  kernel_vfs_file_read      - Read file contents into memory
-  kernel_task_add           - Register process with scheduler (name from VFS knot)
+DEPENDENCIES
+  library_page_from_size    byte size to page count
+  kernel_page_secure        reserve physical pages
+  kernel_memory_alloc_page  allocate PML4 page
+  kernel_page_drain         clear a page
+  kernel_page_map_logical   map virtual pages
+  kernel_page_merge         copy kernel PML4 entries
+  kernel_memory_secure      mark pages used in the process bitmap
+  kernel_vfs_file_read      load the binary into process memory
+  kernel_task_add           add the new task to the queue

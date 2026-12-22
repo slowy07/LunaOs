@@ -1,5 +1,6 @@
-# LunaOs build. Stage order is load order: the kernel incbin's the library,
-# stage 2 incbin's the kernel, and the boot sector incbin's stage 2.
+# LunaOs build. Stage order is build order: the kernel embeds the library and
+# apps, stage 2 is built with the kernel size, the boot sector is built with
+# the stage 2 size, and disk.asm joins the three into one image.
 WIDTH  = 1920
 HEIGHT = 1080
 
@@ -7,7 +8,7 @@ APPS = fetch free init wello cat console hello ls lulu redia shell calculator te
 
 # Every nasm target incbin's or %include's other sources, and none of the rules
 # below could track that chain. One glob makes any source edit rebuild anything
-# that could embed it — the build takes under a second, so over-rebuilding is
+# that could embed it: the build takes under a second, so over-rebuilding is
 # free and a stale binary is not.
 ALL_ASM := $(shell find . -name '*.asm' -not -path './build/*')
 
@@ -39,7 +40,7 @@ KERNEL_VFS_APPS = fetch shell hello tm console ls cat lulu redia calculator tetr
 KERNEL_VFS_DEPS = $(addprefix build/,$(KERNEL_VFS_APPS)) build/boot build/library \
                   fs/etc/hostname fs/var/welcome.txt
 
-# 64-bit kernel, incbin'd by stage 2.
+# 64-bit kernel, included in the disk image by disk.asm.
 build/kernel: kernel.asm $(KERNEL_VFS_DEPS) $(ALL_ASM) | build
 	nasm -f bin $< -o $@
 
@@ -50,7 +51,7 @@ KERNEL_SIZE = $(shell wc -c < build/kernel)
 
 # Stage 2: graphics, protected mode, long mode, IDT, disk load.
 # WIDTH/HEIGHT feed the stage 2 preprocessor defines, so the Makefile itself is
-# a prerequisite — otherwise editing the resolution rebuilds nothing.
+# a prerequisite, otherwise editing the resolution rebuilds nothing.
 build/luna_stage2: luna/luna.asm build/kernel Makefile | build
 	nasm -f bin $< -o $@ \
 	  -dKERNEL_FILE_SIZE_bytes=$(KERNEL_SIZE) \

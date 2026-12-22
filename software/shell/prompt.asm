@@ -371,6 +371,45 @@ shell_prompt_internal:
  jmp .end
 
 .no_mkdir:
+ cmp rbx, shell_command_rmdir_end - shell_command_rmdir
+ jne .no_rmdir
+
+ mov ecx, ebx
+ mov rdi, shell_command_rmdir
+ macro_library LIBRARY_STRUCTURE_ENTRY.string_compare
+ jc .no_rmdir
+
+ mov rcx, qword [rsp]
+ sub rcx, rbx
+ add rsi, rbx
+ macro_library LIBRARY_STRUCTURE_ENTRY.string_trim
+ jc .rmdir_usage
+
+ mov dl, KERNEL_VFS_REMOVE_MODE_empty_directory
+ mov ax, KERNEL_SERVICE_VFS_remove
+ int KERNEL_SERVICE
+ jc .rmdir_denied
+
+ clc
+ jmp .end
+
+.rmdir_usage:
+ mov ax, KERNEL_SERVICE_PROCESS_stream_out
+ mov ecx, shell_rmdir_usage_end - shell_rmdir_usage
+ mov rsi, shell_rmdir_usage
+ int KERNEL_SERVICE
+ clc
+ jmp .end
+
+.rmdir_denied:
+ mov ax, KERNEL_SERVICE_PROCESS_stream_out
+ mov ecx, shell_rmdir_denied_end - shell_rmdir_denied
+ mov rsi, shell_rmdir_denied
+ int KERNEL_SERVICE
+ clc
+ jmp .end
+
+.no_rmdir:
  cmp rbx, shell_command_rm_end - shell_command_rm
  jne .no_rm
 
@@ -385,10 +424,65 @@ shell_prompt_internal:
  macro_library LIBRARY_STRUCTURE_ENTRY.string_trim
  jc .rm_usage
 
+ xor r8d, r8d
+ cmp byte [rsi], STATIC_SCANCODE_MINUS
+ jne .rm_path_ready
+
+.rm_flag:
+ inc rsi
+ dec rcx
+ jz .rm_usage
+ mov al, byte [rsi]
+ cmp al, STATIC_SCANCODE_SPACE
+ je .rm_flags_done
+ cmp al, STATIC_SCANCODE_TAB
+ je .rm_flags_done
+ cmp al, 'r'
+ je .rm_recursive
+ cmp al, 'R'
+ je .rm_recursive
+ cmp al, 'f'
+ je .rm_force
+ jmp .rm_usage
+
+.rm_recursive:
+ or r8b, 0x01
+ jmp .rm_flag
+
+.rm_force:
+ or r8b, 0x02
+ jmp .rm_flag
+
+.rm_flags_done:
+ macro_library LIBRARY_STRUCTURE_ENTRY.string_trim
+ jc .rm_usage
+
+.rm_path_ready:
+ mov dl, KERNEL_VFS_REMOVE_MODE_file
+ test r8b, 0x01
+ jz .rm_remove
+ mov dl, KERNEL_VFS_REMOVE_MODE_recursive
+
+.rm_remove:
+ push r8
  mov ax, KERNEL_SERVICE_VFS_remove
  int KERNEL_SERVICE
- jc .rm_denied
+ pop r8
+ jc .rm_failed
 
+ clc
+ jmp .end
+
+.rm_failed:
+ test r8b, 0x02
+ jnz .rm_force_ok
+
+ mov ax, KERNEL_SERVICE_PROCESS_stream_out
+ mov ecx, shell_rm_denied_end - shell_rm_denied
+ mov rsi, shell_rm_denied
+ int KERNEL_SERVICE
+
+.rm_force_ok:
  clc
  jmp .end
 
@@ -396,14 +490,6 @@ shell_prompt_internal:
  mov ax, KERNEL_SERVICE_PROCESS_stream_out
  mov ecx, shell_rm_usage_end - shell_rm_usage
  mov rsi, shell_rm_usage
- int KERNEL_SERVICE
- clc
- jmp .end
-
-.rm_denied:
- mov ax, KERNEL_SERVICE_PROCESS_stream_out
- mov ecx, shell_rm_denied_end - shell_rm_denied
- mov rsi, shell_rm_denied
  int KERNEL_SERVICE
  clc
  jmp .end

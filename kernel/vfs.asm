@@ -993,11 +993,265 @@ kernel_vfs_file_read:
  ; information for Bochs
  macro_debug "kernel_vfs_file_read"
 
+; input:
+;	rdi - directory KNOT to check
+; output:
+;	CF flag - 1 if the directory is the active cwd or an ancestor of it
+; preserves all general registers
+kernel_vfs_directory_cwd_check:
+ push rax
+ push rbx
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+ push r9
+ push r10
+ push r11
+
+ mov rbx, rdi
+ call kernel_task_active
+ test rdi, rdi
+ jz .allowed
+
+ mov r8, qword [rdi + KERNEL_TASK_STRUCTURE.knot]
+ test r8, r8
+ jz .allowed
+
+.walk:
+ cmp r8, rbx
+ je .blocked
+
+ lea rax, [rel kernel_vfs_magicknot]
+ cmp r8, rax
+ je .allowed
+
+ mov r8, qword [r8 + KERNEL_VFS_STRUCTURE_KNOT.data]
+ test r8, r8
+ jz .allowed
+ add r8, KERNEL_VFS_STRUCTURE_KNOT.SIZE
+ mov r8, qword [r8 + KERNEL_VFS_STRUCTURE_KNOT.data]
+ test r8, r8
+ jz .allowed
+ jmp .walk
+
+.blocked:
+ stc
+ jmp .end
+
+.allowed:
+ clc
+
+.end:
+ pop r11
+ pop r10
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rbx
+ pop rax
+ ret
+
+ macro_debug "kernel_vfs_directory_cwd_check"
+
+; input:
+;	rdi - KNOT entry to remove
+;	rsi - parent directory KNOT
+;	dl - KERNEL_VFS_REMOVE_MODE_*
+; output:
+;	CF flag - if the entry cannot be removed
+; preserves all general registers
+kernel_vfs_knot_remove:
+ push rax
+ push rbx
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+ push r9
+ push r10
+ push r11
+
+ cmp byte [rsp + STATIC_QWORD_SIZE_byte * 6], KERNEL_VFS_REMOVE_MODE_recursive
+ ja .error
+
+ mov al, byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type]
+ cmp al, KERNEL_VFS_FILE_TYPE_directory
+ je .directory
+ cmp al, KERNEL_VFS_FILE_TYPE_regular_file
+ je .non_directory
+ cmp al, KERNEL_VFS_FILE_TYPE_symbolic_link
+ jne .error
+
+.non_directory:
+ cmp byte [rsp + STATIC_QWORD_SIZE_byte * 6], KERNEL_VFS_REMOVE_MODE_empty_directory
+ je .error
+ jmp .clear
+
+.directory:
+ cmp byte [rsp + STATIC_QWORD_SIZE_byte * 6], KERNEL_VFS_REMOVE_MODE_file
+ je .error
+
+ mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte * 4]
+ call kernel_vfs_directory_cwd_check
+ jc .error
+
+ cmp byte [rsp + STATIC_QWORD_SIZE_byte * 6], KERNEL_VFS_REMOVE_MODE_empty_directory
+ jne .recurse
+
+ cmp qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.size], 0x02
+ jne .error
+ jmp .clear
+
+.recurse:
+ call kernel_vfs_remove_children
+ jc .error
+
+.clear:
+ mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte * 4]
+ cmp byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type], KERNEL_VFS_FILE_TYPE_symbolic_link
+ je .wipe
+
+ mov rbx, qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.data]
+
+.free:
+ test rbx, rbx
+ jz .wipe
+ push qword [rbx + STATIC_STRUCTURE_BLOCK.link]
+ mov rdi, rbx
+ call kernel_memory_release_page
+ pop rbx
+ jmp .free
+
+.wipe:
+ mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte * 4]
+ mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 5]
+ mov word [rdi + KERNEL_VFS_STRUCTURE_KNOT.flags], STATIC_EMPTY
+ mov qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.data], STATIC_EMPTY
+ mov qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.size], STATIC_EMPTY
+ mov word [rdi + KERNEL_VFS_STRUCTURE_KNOT.mode], STATIC_EMPTY
+ mov qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.time_modified], STATIC_EMPTY
+ mov byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type], STATIC_EMPTY
+ mov byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.length], STATIC_EMPTY
+ dec qword [rsi + KERNEL_VFS_STRUCTURE_KNOT.size]
+ clc
+ jmp .end
+
+.error:
+ stc
+
+.end:
+ pop r11
+ pop r10
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rbx
+ pop rax
+ ret
+
+ macro_debug "kernel_vfs_knot_remove"
+
+; input:
+;	rdi - directory KNOT to empty
+; output:
+;	CF flag - if a child entry cannot be removed
+; preserves all general registers
+; requires kernel_vfs_semaphore to be held
+kernel_vfs_remove_children:
+ push rax
+ push rbx
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+ push r9
+ push r10
+ push r11
+
+ mov rbx, rdi
+ mov rsi, qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.data]
+
+.page:
+ test rsi, rsi
+ jz .done
+ mov r8, qword [rsi + STATIC_STRUCTURE_BLOCK.link]
+ mov r9, STATIC_STRUCTURE_BLOCK.link / KERNEL_VFS_STRUCTURE_KNOT.SIZE
+ mov r10, rsi
+
+.slot:
+ test word [r10 + KERNEL_VFS_STRUCTURE_KNOT.flags], KERNEL_VFS_FILE_FLAGS_reserved
+ jz .next
+
+ cmp byte [r10 + KERNEL_VFS_STRUCTURE_KNOT.length], 0x01
+ jne .not_dot
+ cmp byte [r10 + KERNEL_VFS_STRUCTURE_KNOT.name], STATIC_SCANCODE_DOT
+ je .next
+ jmp .remove
+
+.not_dot:
+ cmp byte [r10 + KERNEL_VFS_STRUCTURE_KNOT.length], 0x02
+ jne .remove
+ cmp word [r10 + KERNEL_VFS_STRUCTURE_KNOT.name], 0x2E2E
+ je .next
+
+.remove:
+ mov rdi, r10
+ mov rsi, rbx
+ mov dl, KERNEL_VFS_REMOVE_MODE_recursive
+ call kernel_vfs_knot_remove
+ jc .error
+
+.next:
+ add r10, KERNEL_VFS_STRUCTURE_KNOT.SIZE
+ dec r9
+ jnz .slot
+ mov rsi, r8
+ jmp .page
+
+.done:
+ clc
+ jmp .end
+
+.error:
+ stc
+
+.end:
+ pop r11
+ pop r10
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rbx
+ pop rax
+ ret
+
+ macro_debug "kernel_vfs_remove_children"
+
+; input:
+;	rdi - parent directory KNOT
+;	rsi - leaf name, rcx - name length
+;	dl - KERNEL_VFS_REMOVE_MODE_*
+; output:
+;	CF flag - if an error
 kernel_vfs_file_remove:
  push rbx
  push rdi
  push rsi
  push rcx
+ push rdx
 
  cmp rcx, 1
  je .guard_dot
@@ -1045,7 +1299,7 @@ kernel_vfs_file_remove:
  jmp .found
 
 .next:
- add di, KERNEL_VFS_STRUCTURE_KNOT.SIZE
+ add rdi, KERNEL_VFS_STRUCTURE_KNOT.SIZE
  dec rbx
  jnz .loop
 
@@ -1061,55 +1315,21 @@ kernel_vfs_file_remove:
 .found:
  macro_lock kernel_vfs_semaphore, 0
 
- mov al, byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type]
- cmp al, KERNEL_VFS_FILE_TYPE_regular_file
- je .regular
- cmp al, KERNEL_VFS_FILE_TYPE_symbolic_link
- je .clear
+ mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 3]
+ mov dl, byte [rsp]
+ call kernel_vfs_knot_remove
+ jc .unlock_error
 
  mov byte [rel kernel_vfs_semaphore], STATIC_FALSE
- jmp .error
+ clc
+ jmp .end
 
-.regular:
- mov word [rdi + KERNEL_VFS_STRUCTURE_KNOT.flags], STATIC_EMPTY
-
- push rdi
-
- mov rbx, qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.data]
-
-.free_loop:
- test rbx, rbx
- jz .free_done
- push qword [rbx + STATIC_STRUCTURE_BLOCK.link]
- mov rdi, rbx
- call kernel_memory_release_page
- pop rbx
-
- jmp .free_loop
-
-.free_done:
- pop rdi
- jmp .wipe
-
-.clear:
- mov word [rdi + KERNEL_VFS_STRUCTURE_KNOT.flags], STATIC_EMPTY
-
-.wipe:
-  mov qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.data], STATIC_EMPTY
-  mov qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.size], STATIC_EMPTY
-  mov word  [rdi + KERNEL_VFS_STRUCTURE_KNOT.mode], STATIC_EMPTY
-  mov qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.time_modified], STATIC_EMPTY
-  mov byte  [rdi + KERNEL_VFS_STRUCTURE_KNOT.type], STATIC_EMPTY
-  mov byte  [rdi + KERNEL_VFS_STRUCTURE_KNOT.length], STATIC_EMPTY
-
-  mov rax, qword [rsp + STATIC_QWORD_SIZE_byte * 2]
-  dec qword [rax + KERNEL_VFS_STRUCTURE_KNOT.size]
-
-  mov byte [rel kernel_vfs_semaphore], STATIC_FALSE
-
-  clc
+.unlock_error:
+ mov byte [rel kernel_vfs_semaphore], STATIC_FALSE
+ stc
 
 .end:
+ pop rdx
  pop rcx
  pop rsi
  pop rdi

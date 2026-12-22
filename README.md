@@ -33,7 +33,7 @@ curl http://127.0.0.1:8080/nope  # HTTP 404
 
 ## Shell
 
-The shell runs as `/bin/shell` and prompts with `root@lunaos:<cwd>$`. Internal commands are `clear`, `exit`, `cd`, `echo`, `kill`, `pidof`, `mkdir`, `rm`, and `help`. Anything else is treated as a program name under `/bin/`.
+The shell runs as `/bin/shell` and prompts with `root@lunaos:<cwd>$`. Internal commands are `clear`, `exit`, `cd`, `echo`, `kill`, `pidof`, `mkdir`, `rm`, `rmdir`, and `help`. `rm` removes files, `rm -r` or `rm -rf` removes directories recursively, and `rmdir` removes an empty directory. Anything else is treated as a program name under `/bin/`.
 
 ## Documentation
 
@@ -75,7 +75,7 @@ The initial VFS image includes these `/bin` apps: calculator, cat, console, fetc
 | Network | 82540EM TX/RX rings and interrupts plus ARP, IPv4, ICMP, TCP, and HTTP on port 80 |
 | IPC | Message pools shared by apps and window manager events |
 | Streams | Per-task input/output streams with reference counts; GC releases closed task streams and cleans up failed launches |
-| VFS | Hierarchical VFS with 285-byte knots, multi-block directories and files, `.` and `..` symlinks, and file remove |
+| VFS | Hierarchical VFS with 285-byte knots, multi-block directories and files, `.` and `..` symlinks, and file and directory remove |
 | Shell | `/bin/shell` with `root@lunaos:<cwd>$`, path-aware `cd`, built-ins, and `/bin` program launch |
 | Services | GC, WM, GUI, network transmit, network service, and HTTP service, started at boot |
 | Color | ARGB alpha blending and inversion through `library_color_alpha` and `library_color_alpha_invert` |

@@ -69,12 +69,20 @@ shell_command_mkdir db "mkdir"
 shell_command_mkdir_end:
 shell_command_rm db "rm"
 shell_command_rm_end:
+shell_command_rmdir db "rmdir"
+shell_command_rmdir_end:
 
-shell_rm_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "usage: rm <path>", STATIC_SEQUENCE_COLOR_DEFAULT
+shell_rm_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "usage: rm [-rf] <path>", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_rm_usage_end:
 
-shell_rm_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "cannot remove file", STATIC_SEQUENCE_COLOR_DEFAULT
+shell_rm_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "cannot remove path", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_rm_denied_end:
+
+shell_rmdir_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "usage: rmdir <path>", STATIC_SEQUENCE_COLOR_DEFAULT
+shell_rmdir_usage_end:
+
+shell_rmdir_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "cannot remove directory", STATIC_SEQUENCE_COLOR_DEFAULT
+shell_rmdir_denied_end:
 
 shell_command_pidof db "pidof"
 shell_command_pidof_end:
@@ -93,7 +101,8 @@ shell_help_text db STATIC_SEQUENCE_COLOR_GRAY_LIGHT, STATIC_SCANCODE_NEW_LINE, "
  db "  kill <pid> terminate process by PID", STATIC_SCANCODE_NEW_LINE
  db "  pidof <name>   print the PID of matching processes", STATIC_SCANCODE_NEW_LINE
  db "  mkdir <path>   create a directory", STATIC_SCANCODE_NEW_LINE
- db "  rm <path>      remove a file", STATIC_SCANCODE_NEW_LINE
+ db "  rm [-rf] <path> remove files or directories", STATIC_SCANCODE_NEW_LINE
+ db "  rmdir <path>   remove an empty directory", STATIC_SCANCODE_NEW_LINE
  db "  help     this list"
 shell_help_text_end:
 

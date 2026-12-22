@@ -48,7 +48,7 @@ KERNEL_SERVICE_VFS equ 0x0003
   0x0203  dir     (copy directory KNOTs or one file KNOT)
   0x0303  read    (load file or directory blocks into process memory)
   0x0403  write   (create/overwrite file)
-  0x0503  remove  (remove a regular file or symlink)
+  0x0503  remove  (remove a file, symlink, or directory)
 
 KERNEL_SERVICE_SYSTEM equ 0x0004
   0x0004  memory  (page statistics)
@@ -214,10 +214,14 @@ VFS FUNCTIONS
     kernel_vfs_file_write.
 
   remove
-    Input:  RCX = path length, RSI = path bytes
+    Input:  RCX = path length, RSI = path bytes,
+            DL = KERNEL_VFS_REMOVE_MODE_* (file=0, empty_directory=1,
+            recursive=2)
     Output: CF = 0 on success, CF = 1 on error
     Resolves the parent directory and calls kernel_vfs_file_remove.
-    Removes regular files and symlinks only.
+    file mode removes regular files and symlinks, empty_directory mode
+    removes empty directories for rmdir, and recursive mode removes
+    files, symlinks, and directory trees for rm -r and rm -rf.
 
 SYSTEM FUNCTIONS
   memory

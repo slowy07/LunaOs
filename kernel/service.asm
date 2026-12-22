@@ -858,6 +858,7 @@ kernel_service:
 ; input:
 ;\trcx - size of the path in Bytes
 ;\trsi - pointer to the string representing the path
+;\tdl - KERNEL_VFS_REMOVE_MODE_*
 .vfs_remove:
  ; preserve the original registers
  push rax

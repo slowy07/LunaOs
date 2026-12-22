@@ -138,19 +138,40 @@ kernel_vfs_file_read
       listing, not a text listing.
 
 kernel_vfs_file_remove
-  Input:  RDI = parent directory KNOT, RSI = leaf name, RCX = name length
+  Input:  RDI = parent directory KNOT, RSI = leaf name, RCX = name length,
+          DL = KERNEL_VFS_REMOVE_MODE_* (file=0, empty_directory=1,
+          recursive=2)
   Output: CF = 0 on success, CF = 1 on error
-  Removes a single entry:
+  Removes one entry:
     - Refuses "." and "..", missing names, and unsupported types.
-    - Only regular files and symbolic links can be removed. Directories
-      and block devices return CF = 1.
+    - file mode accepts regular files and symlinks only.
+    - empty_directory mode accepts empty directories only (size == 2).
+    - recursive mode accepts regular files, symlinks, and directories.
     - Looks up the raw directory entry without following symlinks.
-    - For regular files, frees all data pages. For symlinks, just clears
-      the entry.
-    - Clears metadata fields (flags, data, size, mode, time_modified,
-      type, length) and decrements the parent directory .size. The
-      .name bytes are left untouched.
-  Locks kernel_vfs_semaphore while clearing the entry.
+    - Locks kernel_vfs_semaphore, calls kernel_vfs_knot_remove, unlocks.
+
+kernel_vfs_knot_remove
+  Input:  RDI = directory entry, RSI = parent directory KNOT,
+          DL = KERNEL_VFS_REMOVE_MODE_*
+  Output: CF = 0 on success, CF = 1 on error
+  Removes one raw entry while kernel_vfs_semaphore is held:
+    - Directory entries in recursive mode call kernel_vfs_remove_children
+      before freeing their directory pages.
+    - Directory entries in empty_directory mode must have .size == 2.
+    - Directory removals call kernel_vfs_directory_cwd_check and refuse
+      the active process cwd or any ancestor of it.
+    - Regular files and directories free every page in their .data chain.
+      Symlinks keep their target pointer and only clear the entry.
+    - Clears flags, data, size, mode, time_modified, type, and length,
+      then decrements the parent directory .size. The .name bytes are left
+      untouched.
+
+kernel_vfs_remove_children
+  Input:  RDI = directory KNOT to empty
+  Output: CF = 0 on success, CF = 1 if a child entry cannot be removed
+  Scans every directory page and skips used entries named "." and "..".
+  Calls kernel_vfs_knot_remove in recursive mode for each other used
+  entry. Requires kernel_vfs_semaphore to be held.
 
 VFS ERROR CODES (kernel/vfs.asm)
   KERNEL_VFS_ERROR_FILE_exists         0x01

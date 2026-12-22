@@ -22,7 +22,7 @@ library_page_from_size:
  shr rcx, STATIC_DIVIDE_BY_PAGE_shift
 
  ; drop the local variable
- add rsp, STATIC_QWORD_SIZE_byte
+ lea rsp, [rsp + STATIC_QWORD_SIZE_byte]
 
  ; return from the procedure
  ret

@@ -4,6 +4,9 @@
 ;	rcx - size of the first "word" in bytes
 ;	rsi - pointer to the string
 shell_input:
+ cmp byte [rel shell_input_skip], STATIC_EMPTY
+ jne .no_newline
+
  cmp word [rdi + CONSOLE_STRUCTURE_STREAM_META.x], STATIC_EMPTY
  je .no_newline
 
@@ -12,12 +15,8 @@ shell_input:
  mov rsi, shell_string_prompt_newline
  int KERNEL_SERVICE
 
- .no_newline:
- mov ax, KERNEL_SERVICE_PROCESS_stream_out
- mov ecx, shell_string_prompt_newline_end - shell_string_prompt_newline
- mov rsi, shell_string_prompt_newline
- int KERNEL_SERVICE
-
+.no_newline:
+ mov byte [rel shell_input_skip], STATIC_EMPTY
  ; print user
  mov ax, KERNEL_SERVICE_PROCESS_stream_out
  mov ecx, shell_string_prompt_user_end - shell_string_prompt_user

@@ -28,7 +28,7 @@ shell_string_prompt_prefix_end:
 shell_string_prompt_suffix db STATIC_SEQUENCE_COLOR_DEFAULT, "$ ", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_string_prompt_suffix_end:
 
-shell_cd_failed db STATIC_SEQUENCE_COLOR_RED_LIGHT, "no such directory", STATIC_SEQUENCE_COLOR_DEFAULT, STATIC_SCANCODE_NEW_LINE
+shell_cd_failed db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "no such directory", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_cd_failed_end:
 
 SHELL_CWD_MAX equ 128
@@ -70,18 +70,18 @@ shell_command_mkdir_end:
 shell_command_rm db "rm"
 shell_command_rm_end:
 
-shell_rm_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, "usage: rm <path>", STATIC_SEQUENCE_COLOR_DEFAULT, STATIC_SCANCODE_NEW_LINE
+shell_rm_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "usage: rm <path>", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_rm_usage_end:
 
-shell_rm_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, "cannot remove file", STATIC_SEQUENCE_COLOR_DEFAULT, STATIC_SCANCODE_NEW_LINE
+shell_rm_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "cannot remove file", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_rm_denied_end:
 
 shell_command_pidof db "pidof"
 shell_command_pidof_end:
 
-shell_kill_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, "usage: kill <pid>", STATIC_SEQUENCE_COLOR_DEFAULT, STATIC_SCANCODE_NEW_LINE
+shell_kill_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "usage: kill <pid>", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_kill_usage_end:
-shell_kill_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, "cannot terminate this process", STATIC_SEQUENCE_COLOR_DEFAULT, STATIC_SCANCODE_NEW_LINE
+shell_kill_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "cannot terminate this process", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_kill_denied_end:
 
 shell_help_text db STATIC_SEQUENCE_COLOR_GRAY_LIGHT, STATIC_SCANCODE_NEW_LINE, "internal commands:", STATIC_SCANCODE_NEW_LINE
@@ -94,16 +94,16 @@ shell_help_text db STATIC_SEQUENCE_COLOR_GRAY_LIGHT, STATIC_SCANCODE_NEW_LINE, "
  db "  pidof <name>   print the PID of matching processes", STATIC_SCANCODE_NEW_LINE
  db "  mkdir <path>   create a directory", STATIC_SCANCODE_NEW_LINE
  db "  rm <path>      remove a file", STATIC_SCANCODE_NEW_LINE
- db "  help     this list", STATIC_SCANCODE_NEW_LINE
+ db "  help     this list"
 shell_help_text_end:
 
-shell_pidof_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, "usage: pidof <name>", STATIC_SEQUENCE_COLOR_DEFAULT, STATIC_SCANCODE_NEW_LINE
+shell_pidof_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "usage: pidof <name>", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_pidof_usage_end:
 
 
-shell_mkdir_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, "usage: mkdir <path>", STATIC_SEQUENCE_COLOR_DEFAULT, STATIC_SCANCODE_NEW_LINE
+shell_mkdir_usage db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "usage: mkdir <path>", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_mkdir_usage_end:
-shell_mkdir_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, "cannot create directory", STATIC_SEQUENCE_COLOR_DEFAULT, STATIC_SCANCODE_NEW_LINE
+shell_mkdir_denied db STATIC_SEQUENCE_COLOR_RED_LIGHT, STATIC_SCANCODE_NEW_LINE, "cannot create directory", STATIC_SEQUENCE_COLOR_DEFAULT
 shell_mkdir_denied_end:
 
 shell_command_unknown db STATIC_SEQUENCE_COLOR_GREEN_LIGHT, "?", STATIC_SCANCODE_NEW_LINE
@@ -114,3 +114,4 @@ shell_pidof_buffer:
  times 32 db STATIC_EMPTY
 shell_stream_meta:
  times KERNEL_STREAM_META_SIZE_byte db STATIC_EMPTY
+shell_input_skip db STATIC_EMPTY

@@ -32,7 +32,13 @@ library_string_cut:
 
 .end:
  ; return the number of characters in the word
- sub qword [rsp], rcx
+ pushf
+ push rcx
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte * 0x02]
+ sub rcx, qword [rsp]
+ mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x02], rcx
+ pop rcx
+ popf
 
  ; restore the original registers
  pop rcx

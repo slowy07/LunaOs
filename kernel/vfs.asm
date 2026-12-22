@@ -20,13 +20,16 @@ kernel_vfs_semaphore db STATIC_FALSE
 
 ; bring the spool position to a full address
  align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
-kernel_vfs_magicknot: dq STATIC_EMPTY ; data
+kernel_vfs_magicknot:
+ dq STATIC_EMPTY ; data
  dq STATIC_EMPTY ; size
- db KERNEL_VFS_FILE_TYPE_directory
+ db KERNEL_VFS_FILE_TYPE_directory ; type
+ db 0x01 ; length
+ dw STATIC_EMPTY ; mode
  dw STATIC_EMPTY ; flags
  dq STATIC_EMPTY ; time_modified
- db 0x01 ; length
  db "/" ; name
+ times (KERNEL_VFS_STRUCTURE_KNOT.SIZE - KERNEL_VFS_STRUCTURE_KNOT.name - 0x01) db STATIC_EMPTY
 
 kernel_vfs_string_directory_local_or_overriding db ".", "."
 
@@ -58,10 +61,6 @@ kernel_vfs_dir_symlinks:
  ; destination pointer of the symbolic link
  mov rax, qword [rsp]
  mov qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.data], rax
-
- ; the next link refers to itself? /
- cmp qword [rsp + STATIC_QWORD_SIZE_byte], rax
- je .end ; yes, no symbolic link to the parent directory :)
 
  ; create a symbolic link to the parent directory ".."
  mov ecx, 0x02 ; number of the characters in the file name
@@ -263,7 +262,7 @@ kernel_vfs_path_resolve:
 
 .end:
  ; release the local variable
- add rsp, STATIC_QWORD_SIZE_byte
+ lea rsp, [rsp + STATIC_QWORD_SIZE_byte]
 
  ; restore the original registers
  pop rcx
@@ -337,6 +336,10 @@ kernel_vfs_file_touch:
  ; release the entry in the directory
  mov word [rdi + KERNEL_VFS_STRUCTURE_KNOT.flags], STATIC_EMPTY
 
+ ; undo the directory entry counter increment
+ mov rdx, qword [rsp + STATIC_QWORD_SIZE_byte]
+ dec qword [rdx + KERNEL_VFS_STRUCTURE_KNOT.size]
+
  ; end of the handling
  jmp .error
 
@@ -375,6 +378,9 @@ kernel_vfs_file_touch:
  ; restore the spool pointer
  pop rdi
  mov qword [rsp + STATIC_QWORD_SIZE_byte], rdi ; return
+
+ ; flag, success
+ clc
 
  ; end of the procedure
  jmp .end
@@ -535,13 +541,12 @@ kernel_vfs_knot_prepare:
 
  ; the records from the given block have run out, fetch the address of the next data block of the root directory
  and di, STATIC_PAGE_mask
+ mov rcx, rdi ; remember the current data block
  mov rdi, qword [rdi + STATIC_STRUCTURE_BLOCK.link]
  test rdi, rdi ; end of the data blocks?
  jnz .prepare ; search the next data block of the directory
 
  ; no free spools in the current data block of the directory
- mov rcx, rdi ; remember the pointer of the link of the next data block
-
  ; prepare the space for the next data block of the directory
  call kernel_memory_alloc_page
  jnc .ok ; no space in the memory area
@@ -557,7 +562,7 @@ kernel_vfs_knot_prepare:
  call kernel_page_drain
 
  ; attach the new data block to the root directory
- mov qword [rcx], rdi
+ mov qword [rcx + STATIC_STRUCTURE_BLOCK.link], rdi
 
 .ready:
  ; block the access to the spool
@@ -595,17 +600,45 @@ kernel_vfs_file_write:
  push rax
  push rbx
  push rdx
- push rcx
+ push rsi
  push rdi
+ push r8
+ push r9
+ push rcx
 
  ; save the identifier/pointer to the spool of the file
  mov rbx, rdi
 
+ ; remaining number of bytes to store
+ mov r8, rcx
+
+ ; empty file?
+ test r8, r8
+ jnz .ensure_block ; no
+
+ ; release all data blocks of the file
+ mov rdi, qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.data]
+ mov qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.data], STATIC_EMPTY
+.empty_loop:
+ test rdi, rdi
+ jz .done ; no more data blocks
+
+ ; fetch the next data block of the file
+ mov rdx, qword [rdi + STATIC_STRUCTURE_BLOCK.link]
+
+ ; release the data block
+ call kernel_memory_release_page
+
+ ; continue with the next data block
+ mov rdi, rdx
+ jmp .empty_loop
+
+.ensure_block:
  ; the file holds any data block?
  cmp qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.data], STATIC_EMPTY
  jne .exist ; yes
 
- ; prepare the area for the data block
+ ; prepare the area for the first data block
  call kernel_memory_alloc_page
  jc .end ; no free space in the memory area
 
@@ -616,109 +649,85 @@ kernel_vfs_file_write:
  mov qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.data], rdi
 
 .exist:
- ; store the first N data of the block into the file
- mov rdx, qword [rsp + STATIC_QWORD_SIZE_byte]
-
  ; fetch the first data block of the file
  mov rdi, qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.data]
-
- ; will all the data fit in the first data block?
- cmp rcx, STATIC_STRUCTURE_BLOCK.link
- jbe .all_in_one ; yes
-
- ; compute the number of the data blocks needed to store the data
- mov rax, STATIC_STRUCTURE_BLOCK.link
- xchg rax, rcx
- xor edx, edx ; remove the upper part of the size
- div rcx
-
- ; the remainder of the division?
- test dx, dx
- jz .no_modulo ; no
-
- ; number of the additional blocks +1
- mov ecx, STATIC_TRUE
-
-.no_modulo:
- ; reserve the required number of blocks for the file
- add rcx, rax
- call kernel_page_secure
- jc .end ; not enough memory
-
- ; use the reserved blocks if needed
- mov rbp, rcx
-
- ; store the first N data of the block into the file
- mov rdx, qword [rsp + STATIC_QWORD_SIZE_byte]
+ mov r9, rdi
 
 .loop:
- ; size of the data block in Bytes
- mov ecx, STATIC_STRUCTURE_BLOCK.link
- shr ecx, STATIC_DIVIDE_BY_8_shift
- rep movsq
-
- ; the first batch of the data was stored into the file
- sub rdx, STATIC_STRUCTURE_BLOCK.link
-
- ; does the next data block exist?
- cmp qword [rdi], STATIC_EMPTY
- jne .next_block ; yes
-
-.next_block:
- ; fetch the next data block of the file
- mov rdi, qword [rdi]
-
- ; do the remaining data of the file fit in a single block?
+ ; number of bytes to store into the current data block
+ mov rdx, r8
  cmp rdx, STATIC_STRUCTURE_BLOCK.link
- ja .loop ; no
+ jbe .copy
+ mov edx, STATIC_STRUCTURE_BLOCK.link
 
-.all_in_one:
- ; the remaining data to store
- test rdx, rdx
- jz .saved ; no
-
- ; store the end of the data into the block
+.copy:
+ ; copy the data into the data block of the file
  mov rcx, rdx
  rep movsb
 
+ ; remain any data to store?
+ sub r8, rdx
+ test r8, r8
+ jz .finish ; no
+
+ ; fetch the next data block of the file
+ mov rdi, qword [r9 + STATIC_STRUCTURE_BLOCK.link]
+ test rdi, rdi
+ jnz .next_block ; yes
+
+ ; prepare the area for the next data block
+ call kernel_memory_alloc_page
+ jc .end ; no free space in the memory area
+
+ ; clear the new data block of the file
+ call kernel_page_drain
+
+ ; attach the new data block to the file
+ mov qword [r9 + STATIC_STRUCTURE_BLOCK.link], rdi
+
+.next_block:
+ ; continue with the next data block
+ mov r9, rdi
+ jmp .loop
+
+.finish:
  ; release the remaining data blocks of the file
- and di, STATIC_PAGE_mask
- mov rdi, qword [rdi + STATIC_STRUCTURE_BLOCK.link]
+ mov rdi, qword [r9 + STATIC_STRUCTURE_BLOCK.link]
+ mov qword [r9 + STATIC_STRUCTURE_BLOCK.link], STATIC_EMPTY
 
 .remove:
- ; end of the data blocks?
  test rdi, rdi
- jz .saved ; yes
+ jz .done ; no more data blocks
 
- ; save the next probable data block
- push qword [rdi + STATIC_STRUCTURE_BLOCK.link]
+ ; fetch the next data block of the file
+ mov rdx, qword [rdi + STATIC_STRUCTURE_BLOCK.link]
 
  ; release the data block
  call kernel_memory_release_page
 
- ; restore the next probable data block
- pop rdi
-
- ; continue
+ ; continue with the next data block
+ mov rdi, rdx
  jmp .remove
 
-.saved:
- ; release the remaining number of the reserved blocks
- sub qword [rel kernel_page_reserved_count], rbp
- add qword [rel kernel_page_free_count], rbp
-
+.done:
  ; update the information about the new size of the file
- mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte]
- mov qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.size], rcx
+ mov rax, qword [rsp]
+ mov qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.size], rax
 
  ; update the information about the modification time of the file
- mov rcx, qword [rel driver_rtc_microtime]
- mov qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.time_modified], rcx
+ mov rax, qword [rel driver_rtc_microtime]
+ mov qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.time_modified], rax
+
+ ; flag, success
+ clc
 
 .end:
  ; restore the original registers
- pop rdi
  pop rcx
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
  pop rdx
  pop rbx
  pop rax
@@ -789,16 +798,20 @@ kernel_vfs_file_append:
  xor edx, edx
  div rcx
 
+ ; compute the offset at the end of the data in the last block
+ mov rax, rdx
+ test rax, rax
+ jnz .offset_ready
+ cmp qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.size], STATIC_EMPTY
+ je .offset_ready
+ mov eax, STATIC_STRUCTURE_BLOCK.link
+.offset_ready:
  ; move the pointer in the last block to the end of the data
  add rdi, rax
 
- ; convert into the amount of the free space in the last data block of the file
- sub rax, STATIC_STRUCTURE_BLOCK.link
- not rax
- inc rax
-
- ; set the counter to the space
- mov rcx, rax
+ ; compute the amount of the free space in the last data block
+ mov rcx, STATIC_STRUCTURE_BLOCK.link
+ sub rcx, rax
 
  ; will all the data fit into the last data block of the file?
  cmp rcx, qword [rsp]
@@ -859,9 +872,12 @@ kernel_vfs_file_append:
  mov rcx, qword [rel driver_rtc_microtime]
  mov qword [rbx + KERNEL_VFS_STRUCTURE_KNOT.time_modified], rcx
 
+ ; flag, success
+ clc
+
 .end:
  ; release the local variable
- add rsp, STATIC_QWORD_SIZE_byte
+ lea rsp, [rsp + STATIC_QWORD_SIZE_byte]
 
  ; restore the original registers
  pop rdi
@@ -950,14 +966,18 @@ kernel_vfs_file_read:
  ; copy into the area of the process
  rep movsb
 
+ ; end of the data of the file?
+ test rax, rax
+ jz .loaded ; yes
+
  ; fetch the next data block of the file
  and si, STATIC_PAGE_mask
  mov rsi, qword [rsi + STATIC_STRUCTURE_BLOCK.link]
 
- ; end of the data of the file?
- test rax, rax
- jnz .loop ; no
+ ; continue
+ jmp .loop
 
+.loaded:
  ; return the size of the loaded data
  pop rcx
 

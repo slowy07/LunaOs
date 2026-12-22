@@ -12,6 +12,7 @@ shell_event:
 shell_event_transfer:
  ; save the original registers
  push rax
+ push rbx
  push rcx
  push rsi
 
@@ -26,6 +27,7 @@ shell_event_transfer:
  ; restore the original registers
  pop rsi
  pop rcx
+ pop rbx
  pop rax
 
  ; return from the procedure

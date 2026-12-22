@@ -19,7 +19,7 @@ library_page_align_up:
 
 .end:
  ; drop the local variable
- add rsp, STATIC_QWORD_SIZE_byte
+ lea rsp, [rsp + STATIC_QWORD_SIZE_byte]
 
  ; return from the procedure
  ret

@@ -30,6 +30,10 @@ kernel_stream_set:
  push rsi
  push rdi
 
+ ; forget any streams left from a previous task in this entry
+ mov qword [rdi + KERNEL_TASK_STRUCTURE.in], STATIC_EMPTY
+ mov qword [rdi + KERNEL_TASK_STRUCTURE.out], STATIC_EMPTY
+
  ; create the input pipe of the process
  call kernel_stream
  jc .end ; not enough memory
@@ -61,9 +65,13 @@ kernel_stream_set:
  ; number of the processes using the input stream
  dec qword [rsi + KERNEL_STREAM_STRUCTURE_ENTRY.lock]
 
- ; release the stream
+ ; clear the dangling task reference before releasing the stream
+ mov qword [rdi + KERNEL_TASK_STRUCTURE.in], STATIC_EMPTY
  mov rdi, rsi
  call kernel_stream_release
+
+ ; flag, error
+ stc
 
  ; end of the procedure handling
  jmp .end
@@ -229,11 +237,11 @@ kernel_stream_release:
  mov rdi, qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.address]
  call kernel_memory_release_page
 
- ; release the entry in the stream table
- mov qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.flags], STATIC_EMPTY
-
- ; restore the original registers
+ ; restore the pointer to the stream entry
  pop rdi
+
+ ; release the entry in the stream table
+ mov byte [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.flags], STATIC_EMPTY
 
  ; return from the procedure
  ret
@@ -260,7 +268,7 @@ kernel_stream_receive:
 
  ; is there any data in the stream?
  cmp word [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.free], KERNEL_STREAM_SIZE_byte
- je .end ; no
+ je .empty ; no
 
  ; reset the accumulator
  xor al, al
@@ -312,6 +320,11 @@ kernel_stream_receive:
 
  ; current amount of the free space in the stream
  add word [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.free], r8w
+ jmp .end
+
+.empty:
+ ; no data transferred
+ mov qword [rsp], STATIC_EMPTY
 
 .end:
  ; unblock the access to the pipe
@@ -341,6 +354,10 @@ kernel_stream_insert:
  push rsi
  push rdi
  push rcx
+
+ ; nothing to insert?
+ test rcx, rcx
+ jz .empty
 
 .retry:
  ; block the access to the pipe
@@ -394,6 +411,10 @@ kernel_stream_insert:
 
  ; clear the flag: meta
  and byte [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], ~KERNEL_STREAM_FLAG_meta
+ jmp .end
+
+.empty:
+ pop rcx
 
 .end:
  ; unblock the access to the pipe

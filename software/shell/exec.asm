@@ -6,8 +6,13 @@
 shell_exec:
  ; check whether it is an internal command
  call shell_prompt_internal
- jnc shell.restart ; yes, the user command has been processed
+ jc .external ; no
 
+ ; internal command output ends with a newline
+ mov byte [rel shell_input_skip], 0x01
+ jmp shell.restart
+
+.external:
  ; save the size of the argument list in bytes
  sub rcx, rbx
  push rcx
@@ -42,7 +47,7 @@ shell_exec:
  mov bl, KERNEL_SERVICE_PROCESS_RUN_FLAG_out_default
  pop r8 ; size of the argument list in bytes
  int KERNEL_SERVICE
- jc shell.restart ; failed to start the program
+ jc .line_end ; failed to start the program
 
  ; wait for the process to terminate
 
@@ -91,5 +96,7 @@ shell_exec:
  ; free the local variable
  add rsp, STATIC_QWORD_SIZE_byte
 
- ; return to the main loop
+.line_end:
+ ; the message already ends the line
+ mov byte [rel shell_input_skip], 0x01
  jmp shell.restart

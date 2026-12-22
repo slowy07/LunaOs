@@ -74,7 +74,8 @@ shell_prompt_internal:
  mov rsi, shell_string_sequence_clear
  int KERNEL_SERVICE
 
- jmp .end
+ clc
+ jmp .restore
 
 .no_clear:
  cmp rbx, shell_command_exit_end - shell_command_exit
@@ -89,14 +90,13 @@ shell_prompt_internal:
  int KERNEL_SERVICE
 
 .no_exit:
-.no_cd:
  cmp rbx, shell_command_cd_end - shell_command_cd
- jne .no_echo
+ jne .no_cd
 
  mov ecx, ebx
  mov rdi, shell_command_cd
  macro_library LIBRARY_STRUCTURE_ENTRY.string_compare
- jc .no_echo
+ jc .no_cd
 
  ; argument list after the command
  mov rcx, qword [rsp]
@@ -144,6 +144,34 @@ shell_prompt_internal:
  mov ecx, shell_cd_failed_end - shell_cd_failed
  mov rsi, shell_cd_failed
  int KERNEL_SERVICE
+ clc
+ jmp .end
+
+.no_cd:
+ cmp rbx, shell_command_echo_end - shell_command_echo
+ jne .no_echo
+
+ mov ecx, ebx
+ mov rdi, shell_command_echo
+ macro_library LIBRARY_STRUCTURE_ENTRY.string_compare
+ jc .no_echo
+
+ ; start the arguments on a new line, spliced over the freed separator so the
+ ; whole line leaves in one write - the console publishes the cursor column
+ ; between writes, and a stale column glues the prompt to the output
+ mov rcx, qword [rsp]
+ sub rcx, rbx
+ add rsi, rbx
+ macro_library LIBRARY_STRUCTURE_ENTRY.string_trim
+
+ mov byte [rsi - STATIC_BYTE_SIZE_byte], STATIC_SCANCODE_NEW_LINE
+ dec rsi
+ inc rcx
+
+ ; display the arguments
+ mov ax, KERNEL_SERVICE_PROCESS_stream_out
+ int KERNEL_SERVICE
+
  clc
  jmp .end
 
@@ -237,6 +265,7 @@ shell_prompt_internal:
  push rcx       ; save the buffer size
  mov r8, rsi
  mov r9, rbx
+ xor r15d, r15d
 
 .pidof_loop:
  test r9, r9
@@ -252,6 +281,16 @@ shell_prompt_internal:
  macro_library LIBRARY_STRUCTURE_ENTRY.string_compare
  jc .pidof_next
 
+ ; start the PID list on a new line
+ test r15, r15
+ jnz .pidof_print
+ mov ax, KERNEL_SERVICE_PROCESS_stream_out_char
+ mov ecx, 1
+ mov dl, STATIC_SCANCODE_NEW_LINE
+ int KERNEL_SERVICE
+ mov r15, 1
+
+.pidof_print:
  mov rax, qword [r8 + KERNEL_TASK_STRUCTURE_ENTRY.pid]
  mov rbx, STATIC_NUMBER_SYSTEM_decimal
  xor ecx, ecx
@@ -274,12 +313,6 @@ shell_prompt_internal:
  jmp .pidof_loop
 
 .pidof_done:
- ; final newline
- mov ax, KERNEL_SERVICE_PROCESS_stream_out_char
- mov ecx, 1
- mov dl, STATIC_SCANCODE_NEW_LINE
- int KERNEL_SERVICE
-
  ; free the process-list buffer (kernel returns size in RCX and address in RSI)
  pop rcx
  pop rdi
@@ -379,6 +412,16 @@ shell_prompt_internal:
  stc
 
 .end:
+ ; finish the output line of an internal command
+ jc .restore
+
+ mov ax, KERNEL_SERVICE_PROCESS_stream_out_char
+ mov ecx, 1
+ mov dl, STATIC_SCANCODE_NEW_LINE
+ int KERNEL_SERVICE
+ clc
+
+.restore:
  ; restore the original registers
  pop rcx
  pop rdi

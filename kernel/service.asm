@@ -172,8 +172,14 @@ kernel_service:
 
  ; prepare the pipes
  call kernel_stream_set
- jc .process_run_end ; the input/output streams could not be attached
+ jnc .process_run_ready ; the input/output streams have been attached
 
+ ; reclaim the task created before the stream failure
+ or word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed
+ stc
+ jmp .process_run_end
+
+.process_run_ready:
  ; mark the process as ready to be processed
  or word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active
 
@@ -817,64 +823,26 @@ kernel_service:
  push rdx
  push rdi
 
- ; local variable
- push STATIC_FALSE
-
  ; resolve the path to the file
  call kernel_vfs_path_resolve
  jc .vfs_write_end ; the path to the last file could not be resolved
 
  ; look for the file in the target directory
  call kernel_vfs_file_find
- jnc .vfs_write_ready ; the given file was not found
+ jnc .vfs_write_ready ; the given file exists
 
  ; create an empty file with the given name
  mov dl, KERNEL_VFS_FILE_TYPE_regular_file
  call kernel_vfs_file_touch
  jc .vfs_write_end ; the file could not be created
 
- ; an empty file was created
- mov qword [rsp], STATIC_TRUE
-
-.vfs_remove:
- push rax
- push rcx
- push rsi
- push rdi
-
- call kernel_vfs_path_resolve
- jc .vfs_remove_end
-
- call kernel_vfs_file_remove
-
-.vfs_remove_end:
- pop rdi
- pop rsi
- pop rcx
- pop rax
-
- jmp kernel_service.end
-
- macro_debug "kernel_service.vfs_remove"
-
 .vfs_write_ready:
  ; store the data into the file
- mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte * 0x02]
- mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte]
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte]
+ mov rsi, qword [rsp]
  call kernel_vfs_file_write
- jnc .vfs_write_end ; the data were stored into the file successfully
-
- ; an empty file was created
- cmp byte [rsp], STATIC_FALSE
- je .vfs_write_end ; no
-
- ; debug
- xchg bx,bx
 
 .vfs_write_end:
- ; release the local variable
- add rsp, STATIC_QWORD_SIZE_byte
-
  ; restore the original registers
  pop rdi
  pop rdx
@@ -886,6 +854,33 @@ kernel_service:
  jmp kernel_service.end
 
  macro_debug "kernel_service.vfs_write"
+
+; input:
+;\trcx - size of the path in Bytes
+;\trsi - pointer to the string representing the path
+.vfs_remove:
+ ; preserve the original registers
+ push rax
+ push rcx
+ push rsi
+ push rdi
+
+ call kernel_vfs_path_resolve
+ jc .vfs_remove_end
+
+ call kernel_vfs_file_remove
+
+.vfs_remove_end:
+ ; restore the original registers
+ pop rdi
+ pop rsi
+ pop rcx
+ pop rax
+
+ ; end of the option handling
+ jmp kernel_service.end
+
+ macro_debug "kernel_service.vfs_remove"
 
 ; input:
 ;\trcx - size of the path in Bytes
@@ -1145,6 +1140,7 @@ kernel_service:
 
  ; look for the program in the given directory
  call kernel_vfs_file_find
+ jc .vfs_exist_not ; the given file was not found
 
  ; return the information about the type of the file
  mov bl, byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type]

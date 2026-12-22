@@ -10,19 +10,27 @@ kernel_gc:
  ; fetch the process input stream identifier
  mov rdi, qword [rsi + KERNEL_TASK_STRUCTURE.in]
 
+ ; does the process have an input stream?
+ test rdi, rdi
+ jz .no_stream_in ; no
+
  ; number of processes using the stream
  dec qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.lock]
 
  ; does only one process use the stream?
  cmp qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.lock], STATIC_EMPTY
- jne .stream_not_unique ; no
+ jne .no_stream_in ; no
 
  ; release the stream
  call kernel_stream_release
 
-.stream_not_unique:
+.no_stream_in:
  ; fetch the process output stream identifier
  mov rdi, qword [rsi + KERNEL_TASK_STRUCTURE.out]
+
+ ; does the process have an output stream?
+ test rdi, rdi
+ jz .stream_out_unique ; no
 
  ; number of processes using the stream
  dec qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.lock]

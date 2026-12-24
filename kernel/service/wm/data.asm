@@ -7,7 +7,6 @@ kernel_wm_object_arbiter_semaphore db STATIC_FALSE
 kernel_wm_fill_semaphore db STATIC_FALSE
 kernel_wm_zone_semaphore db STATIC_FALSE
 
-kernel_wm_keyboard_alt_left_semaphore db STATIC_FALSE
 kernel_wm_mouse_button_left_semaphore db STATIC_FALSE
 kernel_wm_mouse_button_right_semaphore db STATIC_FALSE
 

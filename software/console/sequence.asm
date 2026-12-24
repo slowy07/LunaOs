@@ -476,13 +476,68 @@ console_sequence:
  jmp .terminal_cursor_visibility_moved
 
 .terminal_cursor_visibility_move_left:
+ ; fetch the cursor position on the X axis
+ mov eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.x]
+ test eax, eax
+ jz .terminal_cursor_visibility_move_left_wrap
 
- ; return from the subprocedure
- jmp .terminal_cursor_visibility_end
+ ; move one position left
+ dec eax
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.x], eax
+ jmp .terminal_cursor_visibility_moved
+
+.terminal_cursor_visibility_move_left_wrap:
+ ; fetch the cursor position on the Y axis
+ mov eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.y]
+ test eax, eax
+ jz .terminal_cursor_visibility_move_left_clamp
+
+ ; move to the last column of the previous row
+ dec eax
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.y], eax
+ mov eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.width_char]
+ dec eax
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.x], eax
+ jmp .terminal_cursor_visibility_moved
+
+.terminal_cursor_visibility_move_left_clamp:
+ ; clamp at the first cell
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.x], STATIC_EMPTY
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.y], STATIC_EMPTY
+ jmp .terminal_cursor_visibility_moved
+
 .terminal_cursor_visibility_move_right:
+ ; fetch the cursor position on the X axis
+ mov eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.x]
+ inc eax
+ cmp eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.width_char]
+ jb .terminal_cursor_visibility_move_right_ready
 
- ; return from the subprocedure
- jmp .terminal_cursor_visibility_end
+ ; fetch the cursor position on the Y axis
+ mov eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.y]
+ inc eax
+ cmp eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.height_char]
+ jb .terminal_cursor_visibility_move_right_wrap
+
+ ; clamp at the last cell, without scrolling
+ mov eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.width_char]
+ dec eax
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.x], eax
+ mov eax, dword [r8 + LIBRARY_TERMINAL_STRUCTURE.height_char]
+ dec eax
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.y], eax
+ jmp .terminal_cursor_visibility_moved
+
+.terminal_cursor_visibility_move_right_wrap:
+ ; move to the first column of the next row
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.y], eax
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.x], STATIC_EMPTY
+ jmp .terminal_cursor_visibility_moved
+
+.terminal_cursor_visibility_move_right_ready:
+ ; save the new cursor position on the X axis
+ mov dword [r8 + LIBRARY_TERMINAL_STRUCTURE.cursor + LIBRARY_TERMINAL_STURCTURE_CURSOR.x], eax
+ jmp .terminal_cursor_visibility_moved
 
 .terminal_cursor_visibility_moved:
  ; set the cursor at the position

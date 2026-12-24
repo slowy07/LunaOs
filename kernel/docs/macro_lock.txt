@@ -2,22 +2,26 @@ MACRO LOCK - SEMAPHORE SPINLOCK
 File: kernel/macro/lock.asm
 
 OVERVIEW
-macro_lock is a small spinlock macro for one-byte semaphores. It was
-previously named macro_close. It spins while the byte is STATIC_TRUE
-(0x00), using xchg on the memory byte (atomic on x86 without an
-explicit lock prefix) so only one core can take it.
+macro_lock/macro_unlock guard one-byte semaphores shared between
+cores and interrupt handlers. The lock saves RFLAGS, disables
+interrupts, then spins on xchg until it owns the byte. Unlocking writes
+STATIC_FALSE and restores the saved RFLAGS, so callers get their
+original interrupt state back.
 
 USAGE
   macro_lock address, offset
+  macro_unlock address, offset
 
   address  base address of the semaphore byte
   offset   byte offset added to address (usually 0)
 
 IMPLEMENTATION
   %macro macro_lock 2
+  pushfq
+  cli
   push rax
 
-.1:
+%%acquire:
   mov al, STATIC_TRUE
   %ifidn %1, rbx
   xchg byte [%1 + %2], al
@@ -25,21 +29,34 @@ IMPLEMENTATION
   xchg byte [rel %1 + %2], al
   %endif
   test al, al
-  jz .1
+  jz %%acquire
 
   pop rax
   %endmacro
 
-STATIC_TRUE is 0x00 and STATIC_FALSE is 0x01. The macro loads AL = 0
-and exchanges it with the semaphore. If the old value was 0 (already
-locked), AL becomes 0, test al, al sets ZF, and the loop retries. If
-the old value was 1 (free), the exchange stores 0 and AL becomes 1, so
-the loop ends. Release is a plain write of STATIC_FALSE to the byte;
-the macro itself does not unlock.
+  %macro macro_unlock 2
+  %ifidn %1, rbx
+  mov byte [%1 + %2], STATIC_FALSE
+  %else
+  mov byte [rel %1 + %2], STATIC_FALSE
+  %endif
+  popfq
+  %endmacro
+
+STATIC_TRUE is 0x00 and STATIC_FALSE is 0x01. xchg stores 0 and loads
+the old value into AL. If it was 0 the lock was busy and the loop
+retries; if it was 1 the byte is now 0 and the lock is held.
+
+NOTES
+The saved RFLAGS stays on the stack until macro_unlock, so stack-relative
+offsets inside a locked region are 8 bytes higher than outside it.
+Interrupts stay off until unlock. Nested locks are fine if acquired in
+order, but taking the same lock twice deadlocks. The macro-local label
+lets a function use macro_lock more than once.
 
 CALLERS
   kernel_vfs_semaphore              kernel/vfs.asm
-  kernel_task_pid_semaphore         kernel/task.asm
+  kernel_task_semaphore             kernel/task.asm
   kernel_memory_lock_semaphore      kernel/memory.asm
   kernel_ipc_semaphore              kernel/ipc.asm
   kernel_stream_semaphore           kernel/stream.asm

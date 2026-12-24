@@ -52,8 +52,12 @@ library_input:
  jmp .loop
 
 .keyboard:
+ ; ignore release events
+ cmp byte [rdi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.event], KERNEL_IPC_KEYBOARD_EVENT_press
+ jne .loop ; no
+
  ; fetch the key code
- mov dx, word [rdi + KERNEL_IPC_STRUCTURE.data]
+ mov dx, word [rdi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.code]
 
  ; key of type Backspace?
  cmp dx, STATIC_SCANCODE_BACKSPACE
@@ -66,6 +70,10 @@ library_input:
  ; key of type ESC?
  cmp dx, STATIC_SCANCODE_ESCAPE
  je .empty ; finish the library
+
+ ; ignore printable characters with Ctrl or Alt held
+ test byte [rdi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.modifiers], KERNEL_IPC_KEYBOARD_MODIFIER_ctrl | KERNEL_IPC_KEYBOARD_MODIFIER_alt
+ jnz .loop ; yes, ignore
 
  ; character allowed?
 

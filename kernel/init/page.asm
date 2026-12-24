@@ -9,7 +9,7 @@ kernel_init_page:
  mov qword [rel kernel_page_pml4_address], rdi
 
  ; page used in the page tables
- inc qword [rel kernel_page_paged_count]
+ lock inc qword [rel kernel_page_paged_count]
 
  ; map the physical RAM described in the binary memory map into the page tables
  mov eax, KERNEL_BASE_address ; start of the area

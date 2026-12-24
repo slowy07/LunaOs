@@ -14,6 +14,9 @@
  %include "kernel/init/apic.asm"
 
 kernel_init:
+ ; no reserved pages during initialization
+ xor ebp, ebp
+
  ; initialise the COM1 port (stdlog)
  %include "kernel/init/serial.asm"
 

@@ -25,7 +25,7 @@ kernel_wm_zone_insert_by_object:
  mul qword [rel kernel_wm_zone_list_records] ; position past the last zone of the list
 
  ; set the pointers to their places
- mov rsi, qword [rsp]
+ mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte]
  mov rdi, qword [rel kernel_wm_zone_list_address]
  add rdi, rax
 
@@ -36,14 +36,14 @@ kernel_wm_zone_insert_by_object:
  movsw ; height
 
  ; and the information about the dependent object
- mov rax, qword [rsp]
+ mov rax, qword [rsp + STATIC_QWORD_SIZE_byte]
  mov qword [rdi], rax
 
  ; number of zones on the list
  inc qword [rel kernel_wm_zone_list_records]
 
  ; unlock the zone list for modification
- mov byte [rel kernel_wm_zone_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_zone_semaphore, 0
 
  ; restore the original registers
  pop rax
@@ -100,7 +100,7 @@ kernel_wm_zone_insert_by_register:
  inc qword [rel kernel_wm_zone_list_records]
 
  ; unlock the zone list for modification
- mov byte [rel kernel_wm_zone_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_zone_semaphore, 0
 
  ; restore the original registers
  pop rsi

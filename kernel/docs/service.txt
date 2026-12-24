@@ -140,29 +140,35 @@ PROCESS FUNCTIONS
             For get: RDI = destination buffer
     Output: CF = 1 if get has no fresh metadata.
     Metadata is 8 bytes (KERNEL_STREAM_META_SIZE_byte). Input stream is
-    selected unless the output flag is set. Set raises
-    KERNEL_STREAM_FLAG_meta. Get only tests that flag and does not
-    clear it; the flag is cleared elsewhere in kernel/stream.asm.
+    selected unless the output flag is set. The stream table lock is
+    held while copying. Set raises KERNEL_STREAM_FLAG_meta. Get only
+    tests that flag and does not clear it; the flag is cleared elsewhere
+    in kernel/stream.asm.
 
   list
     Output: RBX = entry count, RCX = list size in bytes,
             RSI = pointer to the copy in process memory
             CF = 1 if allocation fails
     Calls kernel_memory_alloc_task. Each active task entry contains:
-      PID, parent PID, CPU index, start time, unused APIC time,
+      PID, parent PID, CPU index, start time, accumulated CPU time,
       memory pages, working directory KNOT, flags, name length, name.
     Allocates kernel_task_size_page pages with kernel_memory_alloc_task.
+    Copies the queue under kernel_task_semaphore and stops after the
+    allocated page count so queue growth cannot overrun the buffer.
     Returns kernel_task_size_page << 12 as the list size in bytes.
 
   memory_release
     Input:  RCX = size in bytes, RDI = process-visible area pointer
     Frees the pages and clears them in the process binary memory map.
     Calls kernel_memory_release_task and kernel_memory_release_task_secured.
+    Both take the memory lock and update the free/paged counters safely.
 
   sleep
     Input:  RCX = ticks to sleep (1024 ticks per second)
-    Sets KERNEL_TASK_FLAG_sleep, waits for driver_rtc_microtime to reach
-    now + RCX by calling the APIC preemption interrupt, then clears the flag.
+    Stores now + RCX in KERNEL_TASK_STRUCTURE.wake, sets
+    KERNEL_TASK_FLAG_sleep, and yields once with int KERNEL_APIC_IRQ_number.
+    The scheduler skips sleeping tasks until the wake time has passed and
+    clears the flag. The syscall does not busy-loop.
 
   release
     Calls int KERNEL_APIC_IRQ_number once to give the rest of the slice
@@ -177,7 +183,13 @@ PROCESS FUNCTIONS
     Input:  RCX = target PID
     Output: CF = 0 on success, CF = 1 on error
     Rejects the caller's own PID, missing/closed PIDs, and tasks with
-    KERNEL_TASK_FLAG_service. Otherwise clears active and sets closed.
+    KERNEL_TASK_FLAG_service. Otherwise atomically clears active and sets
+    closed under the task queue lock. Does not force-free the slot; GC
+    reaps it later.
+
+  run
+    Runs the new task load and stream setup under the task queue lock and
+    sets active/closed flags with atomic updates.
 
 VFS FUNCTIONS
   exist

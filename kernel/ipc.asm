@@ -7,6 +7,7 @@ KERNEL_IPC_TTL_default equ DRIVER_RTC_Hz / 10 ; ~100ms
 kernel_ipc_semaphore db STATIC_FALSE
 kernel_ipc_base_address dq STATIC_EMPTY
 kernel_ipc_entry_count dq STATIC_EMPTY
+kernel_ipc_sequence dd STATIC_EMPTY
 
 ; input:
 ;\trbx - PID of the target process
@@ -50,7 +51,7 @@ kernel_ipc_insert:
  jnz .loop ; yes
 
  ; release the access to the message list
- mov byte [rel kernel_ipc_semaphore], STATIC_FALSE
+ macro_unlock kernel_ipc_semaphore, 0
 
  ; check once more
  jmp .retry
@@ -63,11 +64,11 @@ kernel_ipc_insert:
  mov qword [rdi + KERNEL_IPC_STRUCTURE.pid_destination], rbx
 
  ; message type
- mov bl, byte [rsi + KERNEL_IPC_STRUCTURE.type]
- mov byte [rdi + KERNEL_IPC_STRUCTURE.type], bl
+ mov dl, byte [rsi + KERNEL_IPC_STRUCTURE.type]
+ mov byte [rdi + KERNEL_IPC_STRUCTURE.type], dl
 
  ; restore the original register
- mov rcx, qword [rsp]
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte]
 
  ; the data area size is empty?
  test rcx, rcx
@@ -103,8 +104,14 @@ kernel_ipc_insert:
  add rax, KERNEL_IPC_TTL_default
  mov qword [rdi + KERNEL_IPC_STRUCTURE.ttl], rax
 
+ ; tag the message so slot reuse cannot reorder delivery
+ inc dword [rel kernel_ipc_sequence]
+ mov eax, dword [rel kernel_ipc_sequence]
+ mov dword [rdi + KERNEL_IPC_STRUCTURE.reserved], eax
+
  ; release the access
- mov byte [rel kernel_ipc_semaphore], STATIC_FALSE
+ macro_unlock kernel_ipc_semaphore, 0
+ clc
 
  ; restore the original registers
  pop rcx
@@ -129,6 +136,12 @@ kernel_ipc_receive:
  push rcx
  push rsi
  push rdi
+ push rdx
+ push rbx
+ push r8
+
+ ; block the access to the message list
+ macro_lock kernel_ipc_semaphore, 0
 
  ; are there any messages on the list?
  cmp qword [rel kernel_ipc_entry_count], STATIC_EMPTY
@@ -146,6 +159,10 @@ kernel_ipc_receive:
  ; fetch the current system time
  mov rdi, qword [rel driver_rtc_microtime]
 
+ ; no candidate yet
+ xor edx, edx
+ xor r8d, r8d
+
 .loop:
  ; an entry for the process?
  cmp qword [rsi + KERNEL_IPC_STRUCTURE.pid_destination], rax
@@ -153,7 +170,18 @@ kernel_ipc_receive:
 
  ; the message has expired?
  cmp rdi, qword [rsi + KERNEL_IPC_STRUCTURE.ttl]
- jbe .found ; no
+ ja .next ; yes
+
+ ; pick the oldest message by its insertion sequence
+ mov ebx, dword [rsi + KERNEL_IPC_STRUCTURE.reserved]
+ test rdx, rdx
+ jz .take
+ cmp ebx, r8d
+ jae .next
+
+.take:
+ mov rdx, rsi
+ mov r8d, ebx
 
 .next:
  ; move the pointer to the next entry
@@ -163,9 +191,17 @@ kernel_ipc_receive:
  dec rcx
  jnz .loop ; yes
 
- ; no message for the process
+ ; any message for the process?
+ test rdx, rdx
+ jz .empty ; no
+
+ mov rsi, rdx
+ jmp .found
 
 .empty:
+ ; release the access to the message list
+ macro_unlock kernel_ipc_semaphore, 0
+
  ; flag, error
  stc
 
@@ -175,7 +211,7 @@ kernel_ipc_receive:
 .found:
  ; pass the message into the area of the process
  mov ecx, KERNEL_IPC_STRUCTURE.SIZE
- mov rdi, qword [rsp]
+ mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte * 0x04]
  rep movsb
 
  ; release the entry on the list
@@ -184,11 +220,17 @@ kernel_ipc_receive:
  ; number of the messages on the list
  dec qword [rel kernel_ipc_entry_count]
 
+ ; release the access to the message list
+ macro_unlock kernel_ipc_semaphore, 0
+
  ; flag, success
  clc
 
 .error:
  ; restore the original registers
+ pop r8
+ pop rbx
+ pop rdx
  pop rdi
  pop rsi
  pop rcx

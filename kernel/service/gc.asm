@@ -1,138 +1,192 @@
 
 kernel_gc:
+ ; local slot for the process being released
+ sub rsp, STATIC_QWORD_SIZE_byte
+
+.loop:
  ; search for a finished process
  call kernel_gc_search
+ jc .wait
+
+ mov qword [rsp], rsi
 
  ; close all windows created by the process
  mov rcx, qword [rsi + KERNEL_TASK_STRUCTURE.pid]
  call kernel_wm_object_drain
 
- ; fetch the process input stream identifier
+ ; release the process input stream
+ mov rsi, qword [rsp]
  mov rdi, qword [rsi + KERNEL_TASK_STRUCTURE.in]
-
- ; does the process have an input stream?
  test rdi, rdi
- jz .no_stream_in ; no
-
- ; number of processes using the stream
- dec qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.lock]
-
- ; does only one process use the stream?
- cmp qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.lock], STATIC_EMPTY
- jne .no_stream_in ; no
-
- ; release the stream
- call kernel_stream_release
+ jz .no_stream_in
+ call kernel_stream_drop
 
 .no_stream_in:
- ; fetch the process output stream identifier
+ ; release the process output stream
+ mov rsi, qword [rsp]
  mov rdi, qword [rsi + KERNEL_TASK_STRUCTURE.out]
-
- ; does the process have an output stream?
  test rdi, rdi
- jz .stream_out_unique ; no
+ jz .no_stream_out
+ call kernel_stream_drop
 
- ; number of processes using the stream
- dec qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.lock]
-
- ; does only one process use the stream?
- cmp qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.lock], STATIC_EMPTY
- jne .stream_out_unique ; no
-
- ; release the stream
- call kernel_stream_release
-
-.stream_out_unique:
- ; remember the address of the process PML4 table
+.no_stream_out:
+ ; set the base and size of the process context stack
+ mov rsi, qword [rsp]
  mov r11, qword [rsi + KERNEL_TASK_STRUCTURE.cr3]
+ movzx ecx, word [rsi + KERNEL_TASK_STRUCTURE.stack]
+ shl rcx, STATIC_PAGE_SIZE_shift
 
- ; set the pointer to the base of the process context stack space
+ test qword [rsi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ jnz .stack_service
+
  mov rax, SOFTWARE_BASE_address
- movzx ecx, word [rsi + KERNEL_TASK_STRUCTURE.stack] ; size of the thread context stack
- shl rcx, STATIC_PAGE_SIZE_shift ; convert to Bytes
- sub rax, rcx ; correct the pointer position
+ sub rax, rcx
+ jmp .stack_ready
 
- ; release the thread context stack space
+.stack_service:
+ mov rax, KERNEL_STACK_address
+
+.stack_ready:
  shr rcx, STATIC_PAGE_SIZE_shift
  call kernel_memory_release_task
 
- ; release the process code/data space
+ ; release the private page tables and maps
+ mov rsi, qword [rsp]
+ mov r11, qword [rsi + KERNEL_TASK_STRUCTURE.cr3]
+ test qword [rsi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ jnz .service_maps
+
  mov rax, SOFTWARE_BASE_address
  mov rcx, KERNEL_PAGE_SOFTWARE_PML4_records
- call kernel_page_purge
+ call kernel_page_purge_safe
+ jmp .pml4_release
 
- ; release the thread PML4 table space
+.service_maps:
  mov rdi, r11
- call kernel_memory_release_page ; release the PML4 table space
+ call kernel_page_purge_service
+
+.pml4_release:
+ ; release the process PML4 table space
+ mov rsi, qword [rsp]
+ mov rdi, qword [rsi + KERNEL_TASK_STRUCTURE.cr3]
+ call kernel_memory_release_page
 
  ; page recovered from the paging tables
- dec qword [rel kernel_page_paged_count]
+ lock dec qword [rel kernel_page_paged_count]
 
+ ; close all child processes and threads
 .child:
- ; find the child process or the thread of the parent
+ mov rsi, qword [rsp]
  call kernel_task_child
- jc .end ; no child processes/threads
+ jc .child_done
 
- ; force the process to close
- and word [rdi + KERNEL_TASK_STRUCTURE.flags], ~KERNEL_TASK_FLAG_active
- or word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed
-
- ; find the remaining processes
+ ; force the child process to close
+ lock btr qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active_bit
+ lock bts qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed_bit
  jmp .child
 
-.end:
+.child_done:
  ; release the entry in the task queue
- mov word [rsi + KERNEL_TASK_STRUCTURE.flags], STATIC_EMPTY
+ mov rsi, qword [rsp]
+ macro_lock kernel_task_semaphore, 0
 
- ; number of tasks in the queue
+ ; clear the slot contents and release the flags last
+ mov rdi, rsi
+ xor eax, eax
+ mov ecx, KERNEL_TASK_STRUCTURE.flags / STATIC_QWORD_SIZE_byte
+ rep stosq
+ mfence
+ mov qword [rsi + KERNEL_TASK_STRUCTURE.flags], STATIC_EMPTY
+
+ ; number of tasks and free records in the queue
  dec qword [rel kernel_task_count]
-
- ; number of free records in the task queue
  inc qword [rel kernel_task_free]
 
- ; search for a new process to release
- jmp kernel_gc
+ macro_unlock kernel_task_semaphore, 0
+ jmp .loop
+
+.wait:
+ ; let the other tasks run, then look again
+ call kernel_sleep
+ jmp .loop
 
  macro_debug "kernel_gc"
 
 ; output:
-;	rsi - pointer to the found record
+;	rsi - pointer to the claimed closed record
+;	CF flag - if there is no finished process
 kernel_gc_search:
  ; preserve the original registers
+ push rax
  push rcx
+ push rdi
+ push r8
 
- ; search the queue from the beginning for a closed entry
+ ; keep the queue stable while looking for work
+ macro_lock kernel_task_semaphore, 0
+
  mov rsi, qword [rel kernel_task_address]
+ mov r8, qword [rel kernel_task_size_page]
 
-.restart:
- ; number of entries in one data block of the task queue
- mov rcx, STATIC_STRUCTURE_BLOCK.link / KERNEL_TASK_STRUCTURE.SIZE
+.block:
+ mov rcx, KERNEL_TASK_QUEUE_capacity
 
 .next:
  ; check the closed process flag
- test word [rsi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed
- jnz .found
+ mov rax, qword [rsi + KERNEL_TASK_STRUCTURE.flags]
+ test rax, KERNEL_TASK_FLAG_secured
+ jz .advance
+ test rax, KERNEL_TASK_FLAG_closed
+ jz .advance
+ test rax, KERNEL_TASK_FLAG_active
+ jnz .advance
 
+ ; claim the record for the garbage collector
+ lock bts qword [rsi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_processing_bit
+ jc .advance
+
+ ; revalidate the claimed record
+ mov rax, qword [rsi + KERNEL_TASK_STRUCTURE.flags]
+ test rax, KERNEL_TASK_FLAG_secured
+ jz .release
+ test rax, KERNEL_TASK_FLAG_closed
+ jz .release
+ test rax, KERNEL_TASK_FLAG_active
+ jz .found
+
+.release:
+ lock btr qword [rsi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_processing_bit
+
+.advance:
  ; move the pointer to the next record
  add rsi, KERNEL_TASK_STRUCTURE.SIZE
 
  ; keep searching?
  dec rcx
- jnz .next ; yes
-
- ; release the remaining processor time
- call kernel_sleep
+ jnz .next
 
  ; fetch the address of the next task queue block
  and si, STATIC_PAGE_mask
  mov rsi, qword [rsi + STATIC_STRUCTURE_BLOCK.link]
 
- ; search the serpentine again
- jmp .restart
+ dec r8
+ jnz .block
+
+ ; no finished task in the queue
+ macro_unlock kernel_task_semaphore, 0
+ stc
+ jmp .end
 
 .found:
+ macro_unlock kernel_task_semaphore, 0
+ clc
+
+.end:
  ; restore the original registers
+ pop r8
+ pop rdi
  pop rcx
+ pop rax
 
  ; return from the procedure
  ret

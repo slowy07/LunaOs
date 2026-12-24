@@ -2,6 +2,7 @@
 kernel_init_stream:
  ; prepare room for an empty pipe table
  call kernel_memory_alloc_page
+ jc kernel_panic_memory
  call kernel_page_drain
 
  ; save the address of the pipe table

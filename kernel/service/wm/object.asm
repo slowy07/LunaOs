@@ -97,19 +97,25 @@ kernel_wm_object_insert:
 
 .found:
  ; restore the pointer to the table record position
- pop rax
+ mov rax, qword [rsp + STATIC_QWORD_SIZE_byte]
 
  ; store the pointer in the object list entry
  mov qword [rsi - KERNEL_WM_STRUCTURE_OBJECT_LIST_ENTRY.SIZE], rax
 
  ; return the pointer of the registered object
- mov qword [rsp], rax
+ mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x02], rax
 
  ; object registered on the list
  inc qword [rel kernel_wm_object_list_length]
 
  ; release access to modifying the object list
- mov byte [rel kernel_wm_object_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_object_semaphore, 0
+
+ ; success
+ clc
+
+ ; drop the saved record pointer
+ pop rax
 
  ; end of the procedure
  jmp .end
@@ -398,7 +404,7 @@ kernel_wm_object_id_get:
  inc qword [rel kernel_wm_object_id]
 
  ; release access to the procedure
- mov byte [rel kernel_wm_object_id_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_object_id_semaphore, 0
 
  ; return from the procedure
  ret
@@ -518,10 +524,7 @@ kernel_wm_object_up:
  jnz .search ; no
 
  ; flag, critical error
- stc
-
- ; end of the procedure handling
- jmp .end
+ jmp .end_error
 
 .found:
  ; preserve the pointer to the table record object
@@ -552,13 +555,24 @@ kernel_wm_object_up:
  ; put the object pointer into the entry at the last position (or before the arbiter)
  pop qword [rdi]
 
-.end:
+.end_success:
  ; restore the original time of the last modification of the object list
  pop qword [rel kernel_wm_object_list_modify_time]
 
  ; release access to modifying the object list
- mov byte [rel kernel_wm_object_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_object_semaphore, 0
+ clc
+ jmp .end_done
 
+.end_error:
+ ; restore the original time of the last modification of the object list
+ pop qword [rel kernel_wm_object_list_modify_time]
+
+ ; release access to modifying the object list
+ macro_unlock kernel_wm_object_semaphore, 0
+ stc
+
+.end_done:
  ; restore the original register
  pop rsi
  pop rdi
@@ -598,10 +612,8 @@ kernel_wm_object_remove:
  jnz .search ; no
 
  ; flag, error
- stc
-
  ; the object was not on the list - keep the list intact
- jmp .unlock
+ jmp .unlock_error
 
 .found:
  ; does the active object point to the removed one?
@@ -634,10 +646,18 @@ kernel_wm_object_remove:
  mov rcx, qword [rel driver_rtc_microtime]
  mov qword [rel kernel_wm_object_list_modify_time], rcx
 
-.unlock:
+.unlock_success:
  ; release access to modifying the object list
- mov byte [rel kernel_wm_object_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_object_semaphore, 0
+ clc
+ jmp .unlock_done
 
+.unlock_error:
+ ; release access to modifying the object list
+ macro_unlock kernel_wm_object_semaphore, 0
+ stc
+
+.unlock_done:
  ; restore the original registers
  pop rdi
  pop rsi
@@ -853,7 +873,7 @@ kernel_wm_object_id_new:
  inc qword [rel kernel_wm_object_id]
 
  ; release access to the procedure
- mov byte [rel kernel_wm_object_id_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_object_id_semaphore, 0
 
  ; return from the procedure
  ret

@@ -4,18 +4,24 @@ File: kernel/init/ps2.asm
 OVERVIEW
 Configures the PS/2 controller, the mouse on port 2 (IRQ 12), and the
 keyboard on port 1 (IRQ 1). The mouse is reset and enabled first, then
-both handlers are mounted in the IDT and connected through the IO-APIC.
+the first port is enabled, stale output is flushed, the keyboard state
+is reset, and both handlers are mounted in the IDT and connected through
+the IO-APIC.
 
 FLOW
 kernel_init_ps2 does this in order:
   1. Drain stale controller output with
-     driver_ps2_check_dummy_answer_or_dump.
+     driver_ps2_check_dummy_answer_or_dump. It polls status output bit 0
+     and reads bytes until the output buffer is empty.
   2. Read the controller configuration byte:
      command 0x20 (DRIVER_PS2_COMMAND_CONFIGURATION_GET).
-  3. Start configuration write with command 0x60, set bit 1
-     (second port interrupt), clear bit 5 (second port clock disable),
-     and send the byte back. The source comment calls this port 1, but
-     the bits modify the second port, which is the mouse.
+  3. Start configuration write with command 0x60, then:
+       set bit 0 (first port interrupt)
+       set bit 1 (second port interrupt)
+       clear bit 4 (first port clock disable)
+       clear bit 5 (second port clock disable)
+       set bit 6 (first port translation)
+     Send the modified byte back.
   4. Reset the mouse through command 0xD4 (send to second port) and
      device command 0xFF (reset). Expect ACK 0xFA, self-test 0xAA, then
      one device ID byte stored in driver_ps2_mouse_type:
@@ -28,12 +34,15 @@ kernel_init_ps2 does this in order:
      0xF4 (enable packets), expect ACK 0xFA.
   7. On any failed ACK or self-test, jump to .error and loop forever
      in jmp $. No recovery is attempted.
-  8. Mount the mouse driver for IRQ 12:
+  8. After mouse setup, enable the first port with command 0xAE,
+     drain stale controller output again, and call
+     driver_ps2_keyboard_reset.
+  9. Mount the mouse driver for IRQ 12:
        vector = KERNEL_IDT_IRQ_offset + 0x0C
        handler = driver_ps2_mouse
        kernel_idt_mount
        kernel_io_apic_connect with the mouse IO-APIC register
-  9. Mount the keyboard driver for IRQ 1:
+ 10. Mount the keyboard driver for IRQ 1:
        vector = KERNEL_IDT_IRQ_offset + 0x01
        handler = driver_ps2_keyboard
        kernel_idt_mount
@@ -41,11 +50,24 @@ kernel_init_ps2 does this in order:
 
 DRIVERS
 The handlers live in kernel/driver/ps2.asm.
-driver_ps2_mouse decodes mouse packets and updates driver_ps2_mouse_x,
-driver_ps2_mouse_y, driver_ps2_mouse_packet, and driver_ps2_mouse_state.
-driver_ps2_keyboard decodes scan codes, tracks Shift/Caps Lock state,
-and buffers key events. Both handlers send an EOI and return with
-IRETQ.
+driver_ps2_mouse owns second-port bytes marked by status bit 5. It decodes
+mouse packets and updates driver_ps2_mouse_x, driver_ps2_mouse_y,
+driver_ps2_mouse_packet, and driver_ps2_mouse_state. It never consumes
+first-port keyboard bytes.
+driver_ps2_keyboard drains all available first-port bytes while status
+bit 0 is set, stopping before any second-port byte so the mouse handler
+keeps its packet. It decodes normal, E0, and E1 prefixes, tracks left and
+right Shift/Ctrl/Alt plus Caps Lock and Num Lock, and pushes full events
+into a 32-record SPSC ring. Each event carries key code, modifier mask,
+and press/release type. It never waits on locks or sends serial debug.
+Both handlers send an EOI and return with IRETQ.
+
+driver_ps2_keyboard_reset clears the ring head/tail, prefix and Pause
+state, modifier and lock state, and combined modifier mask.
+
+driver_ps2_keyboard_read returns ZF set and AX = 0 when empty. Otherwise
+it returns AX = key code, BL = modifier mask, BH = event type, and clears
+ZF. Existing callers that only inspect AX and ZF keep working.
 
 ORDER AND DEPENDENCIES
 Called from kernel_init after init/rtc.asm (interrupts are already on)
@@ -57,6 +79,7 @@ Uses:
   driver_ps2_send_command
   driver_ps2_send_answer_or_ask_device
   driver_ps2_receive_answer
+  driver_ps2_keyboard_reset
   kernel_idt_mount
   kernel_io_apic_connect
   DRIVER_PS2_* constants from kernel/driver/ps2.asm

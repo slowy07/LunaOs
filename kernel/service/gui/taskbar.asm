@@ -139,7 +139,7 @@ kernel_gui_taskbar_reload:
  call .remove
 
  ; release access to modifying the object list
- mov byte [rel kernel_wm_object_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_object_semaphore, 0
 
 .end:
  ; restore the original registers
@@ -376,7 +376,7 @@ kernel_gui_taskbar:
  mov byte [rdi + LIBRARY_BOSU_STRUCTURE_TYPE.set], LIBRARY_BOSU_ELEMENT_TYPE_none
 
  ; release access to modifying the object list
- mov byte [rel kernel_wm_object_semaphore], STATIC_FALSE
+ macro_unlock kernel_wm_object_semaphore, 0
 
  ; process all elements in the chain
  mov rsi, kernel_gui_window_taskbar.element_chain_0

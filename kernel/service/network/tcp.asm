@@ -540,16 +540,16 @@ service_network_tcp_port_assign:
  mov qword [rdi + rax + SERVICE_NETWORK_STRUCTURE_PORT.pid], rcx
 
  ; registered
- jmp .end
+ macro_unlock service_network_port_semaphore, 0
+ clc
+ jmp .restore
 
 .error:
  ; the port is unavailable
+ macro_unlock service_network_port_semaphore, 0
  stc
 
-.end:
- ; release access to the port table
- mov byte [rel service_network_port_semaphore], STATIC_FALSE
-
+.restore:
  ; restore the original registers
  pop rdi
  pop rdx

@@ -1,4 +1,3 @@
-
 KERNEL_TASK_FLAG_active equ 0000000000000001b ; marks an entry ready to run
 KERNEL_TASK_FLAG_closed equ 0000000000000010b ; marks an entry ready to close
 KERNEL_TASK_FLAG_service equ 0000000000000100b
@@ -20,14 +19,14 @@ KERNEL_TASK_FLAG_stream_out_bit equ 7
 KERNEL_TASK_FLAG_sleep_bit equ 8
 
  struc KERNEL_TASK_STRUCTURE_ENTRY
-.pid resb 8 ; process identifier
-.parent resb 8 ; parent process identifier
-.cpu resb 8 ; identifier of the logical processor handling the process at a given time
-.time resb 8 ; process run time relative to the uptime of the kernel
-.apic resb 4 ; unused processor time
-.memory resb 8 ; size of the occupied RAM space in pages (excluding the page tables)
-.knot resb 8 ; pointer to the knot of the process working directory
-.flags resb 2 ; process state flags
+.pid resq 1 ; process identifier
+.parent resq 1 ; parent process identifier
+.cpu resq 1 ; identifier of the logical processor handling the process at a given time
+.time resq 1 ; process run time relative to the uptime of the kernel
+.cpu_time resq 1 ; accumulated processor time in microtime ticks
+.memory resq 1 ; size of the occupied RAM space in pages (excluding the page tables)
+.knot resq 1 ; pointer to the knot of the process working directory
+.flags resw 1 ; process state flags
 .length resb 1 ; number of characters in the process name
 .name:
 .SIZE:

@@ -94,29 +94,39 @@ tm_task_show:
  int KERNEL_SERVICE
 
 
- ; fetch the APIC value of the first process on the list
- mov eax, dword [rdi + KERNEL_TASK_STRUCTURE_ENTRY.apic]
+ ; fetch the process CPU time and elapsed time
+ mov rax, qword [rdi + KERNEL_TASK_STRUCTURE_ENTRY.cpu_time]
+ push rax
+ mov ax, KERNEL_SERVICE_SYSTEM_time
+ int KERNEL_SERVICE
+ sub rax, qword [rdi + KERNEL_TASK_STRUCTURE_ENTRY.time]
+ mov rcx, rax
+ pop rax
 
  ; convert the value into a percentage without the remainder
- call tm_percent
+ call tm_percent_cpu
 
  ; display the processor load of the process
  mov qword [tm_string_number.value], rax
  mov byte [tm_string_number.prefix], TM_TABLE_CELL_cpu_width
  mov ax, KERNEL_SERVICE_PROCESS_stream_out
+ mov ecx, tm_string_number_end - tm_string_number
+ mov rsi, tm_string_number
  int KERNEL_SERVICE
 
 
  ; fetch the size of the used memory space in pages
- mov eax, dword [rdi + KERNEL_TASK_STRUCTURE_ENTRY.memory]
+ mov rax, qword [rdi + KERNEL_TASK_STRUCTURE_ENTRY.memory]
 
  ; convert the value into a percentage without the remainder
- call tm_percent
+ call tm_percent_memory
 
  ; display the processor load of the process
  mov qword [tm_string_number.value], rax
  mov byte [tm_string_number.prefix], TM_TABLE_CELL_mem_width
  mov ax, KERNEL_SERVICE_PROCESS_stream_out
+ mov ecx, tm_string_number_end - tm_string_number
+ mov rsi, tm_string_number
  int KERNEL_SERVICE
 
 

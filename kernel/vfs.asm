@@ -552,10 +552,7 @@ kernel_vfs_knot_prepare:
  jnc .ok ; no space in the memory area
 
  ; error, no space
- stc
-
- ; end of the procedure
- jmp .end
+ jmp .error
 
 .ok:
  ; clear the new data block of the root directory
@@ -569,16 +566,23 @@ kernel_vfs_knot_prepare:
  mov word [rdi + KERNEL_VFS_STRUCTURE_KNOT.flags], KERNEL_VFS_FILE_FLAGS_reserved
 
  ; increase the counter of the spools in the current directory
- mov rcx, qword [rsp]
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte]
  inc qword [rcx + KERNEL_VFS_STRUCTURE_KNOT.size]
 
  ; return the pointer to the spool
- mov qword [rsp], rdi
+ mov qword [rsp + STATIC_QWORD_SIZE_byte], rdi
+
+ ; success
+ macro_unlock kernel_vfs_semaphore, 0
+ clc
+ jmp .end
+
+.error:
+ ; release the access to the file system
+ macro_unlock kernel_vfs_semaphore, 0
+ stc
 
 .end:
- ; release the access to the file system
- mov byte [rel kernel_vfs_semaphore], STATIC_FALSE
-
  ; restore the original registers
  pop rdi
  pop rcx
@@ -1315,17 +1319,17 @@ kernel_vfs_file_remove:
 .found:
  macro_lock kernel_vfs_semaphore, 0
 
- mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 3]
- mov dl, byte [rsp]
+ mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 4]
+ mov dl, byte [rsp + STATIC_QWORD_SIZE_byte]
  call kernel_vfs_knot_remove
  jc .unlock_error
 
- mov byte [rel kernel_vfs_semaphore], STATIC_FALSE
+ macro_unlock kernel_vfs_semaphore, 0
  clc
  jmp .end
 
 .unlock_error:
- mov byte [rel kernel_vfs_semaphore], STATIC_FALSE
+ macro_unlock kernel_vfs_semaphore, 0
  stc
 
 .end:

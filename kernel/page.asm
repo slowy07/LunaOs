@@ -84,7 +84,7 @@ kernel_page_purge:
  call kernel_memory_release_page
 
  ; the page table was released
- dec qword [rel kernel_page_paged_count]
+ lock dec qword [rel kernel_page_paged_count]
 
  ; remove the record from the PML2 table
  mov qword [r9], STATIC_EMPTY
@@ -122,7 +122,7 @@ kernel_page_purge:
  call kernel_memory_release_page
 
  ; the page table was released
- dec qword [rel kernel_page_paged_count]
+ lock dec qword [rel kernel_page_paged_count]
 
  ; remove the record from the PML3 table
  mov qword [r10], STATIC_EMPTY
@@ -160,7 +160,7 @@ kernel_page_purge:
  call kernel_memory_release_page
 
  ; the page table was released
- dec qword [rel kernel_page_paged_count]
+ lock dec qword [rel kernel_page_paged_count]
 
  ; remove the record from the PML4 table
  mov qword [r11], STATIC_EMPTY
@@ -449,6 +449,7 @@ kernel_page_map_physical:
 
  ; create a new PML1 page table
  call kernel_page_pml1
+ jc .error
 
 .exist:
  ; store the mapped address into the PML1[r12] row
@@ -515,11 +516,15 @@ kernel_page_map_logical:
  push r13
  push r14
  push r15
+ push r8
  push rax
 
  ; prepare the base path from the tables to the mapped address
  call kernel_page_prepare
  jc .error
+
+ ; remember the first PML1 record for the caller
+ mov qword [rsp + STATIC_QWORD_SIZE_byte], rdi
 
 .record:
  ; check whether the records in the PML1 table have run out
@@ -545,8 +550,11 @@ kernel_page_map_logical:
 
  ; allocate a free page
  call kernel_memory_alloc_page
- jc .error
+ jnc .allocated
+ pop rdi
+ jmp .error
 
+.allocated:
  ; clear
  call kernel_page_drain
 
@@ -568,6 +576,9 @@ kernel_page_map_logical:
  dec rcx
  jnz .record
 
+ ; flag, success
+ clc
+
  ; end of the procedure
  jmp .end
 
@@ -581,6 +592,7 @@ kernel_page_map_logical:
 .end:
  ; restore the original registers
  pop rax
+ pop r8
  pop r15
  pop r14
  pop r13
@@ -628,7 +640,7 @@ kernel_page_map_virtual:
  call kernel_task_active
 
  ; is the calling process a service?
- test word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
  jnz .end ; ignore the call
 
  ; default page tables of the process
@@ -762,7 +774,7 @@ kernel_page_prepare:
  or word [r11], bx ; set the properties of the PML4 table record
 
  ; page used for the page tables
- inc qword [rel kernel_page_paged_count]
+ lock inc qword [rel kernel_page_paged_count]
 
 .pml3:
  ; set the number and the pointer of the PML4 table record to the next one
@@ -812,7 +824,7 @@ kernel_page_prepare:
  or word [r10], bx ; set the properties of the PML3 table record
 
  ; page used for the page tables
- inc qword [rel kernel_page_paged_count]
+ lock inc qword [rel kernel_page_paged_count]
 
 .pml2:
  ; set the number and the pointer of the PML3 table record to the next one
@@ -862,7 +874,7 @@ kernel_page_prepare:
  or word [r9], bx ; set the properties of the PML2 table record
 
  ; page used for the page tables
- inc qword [rel kernel_page_paged_count]
+ lock inc qword [rel kernel_page_paged_count]
 
 .pml1:
  ; set the number and the pointer of the PML3 table record to the next one
@@ -885,12 +897,18 @@ kernel_page_prepare:
  ; return the pointer to the PML1 table record
  mov rdi, r8
 
+ ; flag, success
+ clc
+
  ; end of the procedure
  jmp .end
 
 .error:
  ; return the error code
  mov qword [rsp], rax
+
+ ; flag, error
+ stc
 
 .end:
  ; restore the original registers
@@ -959,7 +977,7 @@ kernel_page_pml1:
  mov qword [r9], rdi
 
  ; page used for the page tables
- inc qword [rel kernel_page_paged_count]
+ lock inc qword [rel kernel_page_paged_count]
 
 .pml2_continue:
  ; remove the properties of the PML2 table record
@@ -1008,7 +1026,7 @@ kernel_page_pml1:
  mov qword [r10], rdi
 
  ; page used for the page tables
- inc qword [rel kernel_page_paged_count]
+ lock inc qword [rel kernel_page_paged_count]
 
 .pml3_continue:
  ; remove the properties of the PML3 table record
@@ -1057,7 +1075,7 @@ kernel_page_pml1:
  mov qword [r11], rdi
 
  ; page used for the page tables
- inc qword [rel kernel_page_paged_count]
+ lock inc qword [rel kernel_page_paged_count]
 
 .pml4_continue:
  ; remove the properties of the PML4 table record
@@ -1200,38 +1218,40 @@ kernel_page_secure:
  push rax
 
  ; block the modifications of the variables by other processes
- call kernel_memory_lock
+ macro_lock kernel_memory_lock_semaphore, 0
 
  ; are there any available pages?
  mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel kernel_page_reserved_count]
+ jbe .error ; no
  sub rax, qword [rel kernel_page_reserved_count]
- jz .error ; no
 
  ; is there enough left?
  cmp rax, rcx
  jb .error ; no
 
  ; reserve
- sub qword [rel kernel_page_free_count], rcx
- add qword [rel kernel_page_reserved_count], rcx
+ lock sub qword [rel kernel_page_free_count], rcx
+ lock add qword [rel kernel_page_reserved_count], rcx
+
+ ; unblock
+ macro_unlock kernel_memory_lock_semaphore, 0
 
  ; flag, success
  clc
-
- ; end
- jmp .end
+ jmp .restore
 
 .error:
  ; return the error code
- mov qword [rsp], KERNEL_ERROR_memory_low
+ mov qword [rsp + STATIC_QWORD_SIZE_byte], KERNEL_ERROR_memory_low
+
+ ; unblock
+ macro_unlock kernel_memory_lock_semaphore, 0
 
  ; flag, error
  stc
 
-.end:
- ; unblock
- mov byte [rel kernel_memory_lock_semaphore], STATIC_FALSE
-
+.restore:
  ; restore the original registers
  pop rax
 
@@ -1239,3 +1259,211 @@ kernel_page_secure:
  ret
 
  macro_debug "kernel_page_secure"
+
+; input:
+;	rcx - number of reserved pages to return to the free pool
+kernel_page_release_reserved:
+ ; preserve the original registers
+ push rcx
+
+ ; block the modifications of the counters
+ macro_lock kernel_memory_lock_semaphore, 0
+
+ lock add qword [rel kernel_page_free_count], rcx
+ lock sub qword [rel kernel_page_reserved_count], rcx
+
+ macro_unlock kernel_memory_lock_semaphore, 0
+
+ ; restore the original registers
+ pop rcx
+ ret
+
+ macro_debug "kernel_page_release_reserved"
+
+; input:
+;	rax - start address of the area
+;	rcx - number of PML4 records to clear
+;	r11 - pointer to the PML4 table
+kernel_page_purge_safe:
+ ; preserve the original registers
+ push rax
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+ push r11
+
+ ; compute the first PML4 record index
+ mov r8, rcx
+ mov rcx, KERNEL_PAGE_PML3_SIZE_byte
+ xor edx, edx
+ div rcx
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add r11, rax
+
+.next_record:
+ test r8, r8
+ jz .done
+
+ ; skip empty PML4 records
+ mov rdi, qword [r11]
+ test rdi, rdi
+ jz .advance
+
+ ; clear the flags of the table pointer
+ and di, STATIC_PAGE_mask
+ mov ecx, 0x03 ; start at the PML3 level
+ call kernel_page_purge_tree
+
+ ; the tree is gone, drop the PML4 record too
+ mov qword [r11], STATIC_EMPTY
+
+.advance:
+ add r11, STATIC_QWORD_SIZE_byte
+ dec r8
+ jmp .next_record
+
+.done:
+ pop r11
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rax
+ ret
+
+ macro_debug "kernel_page_purge_safe"
+
+; input:
+;	rdi - pointer to the PML4 table of a service
+; notes:
+;	releases only the private page tables of the service stack area and
+;	leaves shared kernel mappings alone
+kernel_page_purge_service:
+ ; preserve the original registers
+ push rax
+ push rbx
+ push rcx
+ push rdx
+ push rdi
+ push r8
+
+ mov rbx, rdi ; PML4 table
+
+ ; private PML3 at PML4 record zero
+ mov rdx, qword [rbx]
+ test rdx, rdx
+ jz .done
+ and dx, STATIC_PAGE_mask
+
+ ; private PML2 at PML3 record zero
+ mov rcx, qword [rdx]
+ test rcx, rcx
+ jz .release_pml3
+ and cx, STATIC_PAGE_mask
+
+ ; private PML1 at PML2 record zero
+ mov r8, qword [rcx]
+ test r8, r8
+ jz .release_pml2
+ and r8w, STATIC_PAGE_mask
+
+ ; release the PML1 table
+ mov rdi, r8
+ call kernel_memory_release_page
+ lock dec qword [rel kernel_page_paged_count]
+ mov qword [rcx], STATIC_EMPTY
+
+.release_pml2:
+ ; release the PML2 table
+ mov rdi, rcx
+ call kernel_memory_release_page
+ lock dec qword [rel kernel_page_paged_count]
+ mov qword [rdx], STATIC_EMPTY
+
+.release_pml3:
+ ; release the PML3 table
+ mov rdi, rdx
+ call kernel_memory_release_page
+ lock dec qword [rel kernel_page_paged_count]
+ mov qword [rbx], STATIC_EMPTY
+
+.done:
+ pop r8
+ pop rdi
+ pop rdx
+ pop rcx
+ pop rbx
+ pop rax
+ ret
+
+ macro_debug "kernel_page_purge_service"
+
+; input:
+;	rdi - pointer to the table page
+;	ecx - table level, one is the PML1 table
+kernel_page_purge_tree:
+ ; preserve the original registers
+ push rax
+ push rbx
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+
+ ; save the table pointer and the level
+ mov rbx, rdi
+ mov r8d, ecx
+ xor esi, esi
+
+.entry:
+ ; fetch the next table record
+ mov rax, qword [rbx + rsi * STATIC_QWORD_SIZE_byte]
+ test rax, rax
+ jz .next
+
+ ; leaf record of the PML1 table?
+ cmp r8d, 0x01
+ jne .descend
+
+ ; do not release virtual pages shared with the kernel
+ test ax, KERNEL_PAGE_FLAG_virtual
+ jnz .next
+
+ ; release the mapped page
+ and ax, STATIC_PAGE_mask
+ mov rdi, rax
+ call kernel_memory_release_page
+ jmp .next
+
+.descend:
+ ; clear the flags of the next table pointer and release it together with its children
+ and ax, STATIC_PAGE_mask
+ mov rdi, rax
+ mov ecx, r8d
+ dec ecx
+ call kernel_page_purge_tree
+
+.next:
+ inc esi
+ cmp esi, KERNEL_PAGE_RECORDS_amount
+ jb .entry
+
+ ; release the table page itself
+ mov rdi, rbx
+ call kernel_memory_release_page
+ lock dec qword [rel kernel_page_paged_count]
+
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rbx
+ pop rax
+ ret
+
+ macro_debug "kernel_page_purge_tree"

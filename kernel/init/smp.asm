@@ -11,6 +11,7 @@ kernel_init_smp:
  mov r11, qword [rel kernel_page_pml4_address]
  call library_page_from_size
  call kernel_page_map_physical
+ jc kernel_panic_memory
 
  ; load the boot code for the logical processors
  mov ecx, kernel_init_boot_file_end - kernel_init_boot_file

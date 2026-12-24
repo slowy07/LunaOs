@@ -2,8 +2,10 @@
 ; output:
 ;	ZF flag - if no key (or the window was not entitled to it)
 ;	ax - ASCII code of the key or its sequence
+;	bl - modifier mask
+;	bh - event type
 kernel_wm_keyboard:
- ; fetch the key code from the buffer
+ ; fetch the key event from the buffer
  call driver_ps2_keyboard_read
  jz .end ; none
 

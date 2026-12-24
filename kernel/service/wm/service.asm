@@ -8,7 +8,11 @@ kernel_wm_irq:
  je kernel_wm_irq ; no, wait
 
  ; preserve the original registers
+ push rbp
  push rax
+
+ ; services do not start with reserved pages
+ xor ebp, ebp
 
  ; disable the Direction Flag
  cld
@@ -40,10 +44,11 @@ kernel_wm_irq:
 
  ; return the flags to the process (remove those not taking part in the communication)
  and ax, KERNEL_TASK_EFLAGS_cf | KERNEL_TASK_EFLAGS_zf
- or word [rsp + KERNEL_TASK_STRUCTURE_IRETQ.eflags + STATIC_QWORD_SIZE_byte], ax
+ or word [rsp + KERNEL_TASK_STRUCTURE_IRETQ.eflags + STATIC_QWORD_SIZE_byte * 0x02], ax
 
- ; restore the original register
+ ; restore the original registers
  pop rax
+ pop rbp
 
  ; end of the software interrupt handling
  iretq
@@ -209,7 +214,7 @@ kernel_wm_irq:
 
  ; is the process a service?
  call kernel_task_active
- test word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
  jnz .window_create_service ; yes
 
  ; return the address of the window space in the process to the process

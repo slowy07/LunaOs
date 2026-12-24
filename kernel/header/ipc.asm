@@ -10,6 +10,15 @@ KERNEL_IPC_MOUSE_EVENT_left_release equ 1
 KERNEL_IPC_MOUSE_EVENT_right_press equ 2
 KERNEL_IPC_MOUSE_EVENT_right_release equ 3
 
+KERNEL_IPC_KEYBOARD_MODIFIER_shift equ 1 << 0
+KERNEL_IPC_KEYBOARD_MODIFIER_ctrl equ 1 << 1
+KERNEL_IPC_KEYBOARD_MODIFIER_alt equ 1 << 2
+KERNEL_IPC_KEYBOARD_MODIFIER_capslock equ 1 << 3
+KERNEL_IPC_KEYBOARD_MODIFIER_numlock equ 1 << 4
+
+KERNEL_IPC_KEYBOARD_EVENT_press equ 0
+KERNEL_IPC_KEYBOARD_EVENT_release equ 1
+
  struc KERNEL_IPC_STRUCTURE
 .ttl resb 8
 .pid_source resb 8
@@ -29,4 +38,11 @@ KERNEL_IPC_MOUSE_EVENT_right_release equ 3
 .object_id resb 8
 .event resb 1
 .reserved resb 7
+ endstruc
+
+ struc KERNEL_IPC_STRUCTURE_DATA_KEYBOARD
+.code resb 2
+.modifiers resb 1
+.event resb 1
+.reserved resb 4
  endstruc

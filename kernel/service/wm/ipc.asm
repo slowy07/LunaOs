@@ -50,6 +50,8 @@ kernel_wm_ipc_mouse:
 
 ; input:
 ;	ax - key code
+;	bl - modifier mask
+;	bh - event type
 ;	rsi - pointer to the dependent object
 kernel_wm_ipc_keyboard:
  ; preserve the original registers
@@ -59,7 +61,7 @@ kernel_wm_ipc_keyboard:
  push rsi
 
  ; fetch the PID of the window process
- mov rbx, qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.pid]
+ mov rdx, qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.pid]
 
  ; compose the message for the process
  mov rsi, kernel_wm_ipc_data
@@ -67,10 +69,13 @@ kernel_wm_ipc_keyboard:
  ; message type: keyboard
  mov byte [rsi + KERNEL_IPC_STRUCTURE.type], KERNEL_IPC_TYPE_KEYBOARD
 
- ; send the information about the key code
- mov word [rsi + KERNEL_IPC_STRUCTURE.data], ax
+ ; send the information about the key code, modifiers, and event type
+ mov word [rsi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.code], ax
+ mov byte [rsi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.modifiers], bl
+ mov byte [rsi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.event], bh
 
  ; send the message
+ mov rbx, rdx
  xor ecx, ecx ; standard message size under the address in register RSI
  call kernel_ipc_insert
 

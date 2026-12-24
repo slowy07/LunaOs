@@ -16,9 +16,12 @@ kernel_init_ps2:
  mov al, DRIVER_PS2_COMMAND_CONFIGURATION_SET
  call driver_ps2_send_command
 
- ; enable the interrupt and the clock on port 1
+ ; enable interrupts on both ports, enable both clocks and translation
+ bts word [rsp], DRIVER_PS2_CONTROLLER_CONFIGURATION_BIT_FIRST_PORT_INTERRUPT
  bts word [rsp], DRIVER_PS2_CONTROLLER_CONFIGURATION_BIT_SECOND_PORT_INTERRUPT
+ btr word [rsp], DRIVER_PS2_CONTROLLER_CONFIGURATION_BIT_FIRST_PORT_CLOCK
  btr word [rsp], DRIVER_PS2_CONTROLLER_CONFIGURATION_BIT_SECOND_PORT_CLOCK
+ bts word [rsp], DRIVER_PS2_CONTROLLER_CONFIGURATION_BIT_FIRST_PORT_TRANSLATION
 
  ; restore the modified answer
  pop rax
@@ -75,6 +78,16 @@ kernel_init_ps2:
  jmp $
 
 .done:
+ ; enable the keyboard port
+ mov al, DRIVER_PS2_COMMAND_ENABLE_FIRST_PORT
+ call driver_ps2_send_command
+
+ ; drain stale controller output before mounting the handlers
+ call driver_ps2_check_dummy_answer_or_dump
+
+ ; reset the keyboard driver state before mounting the handlers
+ call driver_ps2_keyboard_reset
+
  ; hook up the mouse handlers
  mov eax, KERNEL_IDT_IRQ_offset + DRIVER_PS2_MOUSE_IRQ_number
  mov bx, KERNEL_IDT_TYPE_irq

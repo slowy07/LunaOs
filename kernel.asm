@@ -17,7 +17,7 @@ kernel:
  call kernel_task_active
 
  ; remove the process from the rotation
- and word [rdi + KERNEL_TASK_STRUCTURE.flags], ~KERNEL_TASK_FLAG_active
+ lock btr qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active_bit
 
  ; wait for the preemption
  jmp $

@@ -8,6 +8,8 @@
 ; output:
 ;	CF flag - if there is no keyboard related exception
 ;	dx - key code
+;	cl - modifier mask
+;	r8b - event type
 library_bosu_event:
  ; preserve the original registers
  push rax
@@ -15,6 +17,7 @@ library_bosu_event:
  push rdi
  push r8
  push r9
+ push r10
 
  ; prepare the space for the incoming IPC message
  sub rsp, KERNEL_IPC_STRUCTURE.SIZE
@@ -67,14 +70,30 @@ library_bosu_event:
  ret ; run
 
 .keyboard:
- ; fetch the key code
- mov dx, word [rdi + KERNEL_IPC_STRUCTURE.data]
+ ; fetch the key code, modifiers, and event type
+ mov dx, word [rdi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.code]
+ mov cl, byte [rdi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.modifiers]
+ mov r10b, byte [rdi + KERNEL_IPC_STRUCTURE.data + KERNEL_IPC_STRUCTURE_DATA_KEYBOARD.event]
 
  ; free the temporary area
  add rsp, KERNEL_IPC_STRUCTURE.SIZE
 
+ ; restore the original registers and expose the event type in R8B
+ mov r8, qword [rsp + STATIC_QWORD_SIZE_byte * 0x02]
+ mov r8b, r10b
+ mov r9, qword [rsp + STATIC_QWORD_SIZE_byte * 0x01]
+ mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte * 0x03]
+ mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 0x04]
+ mov rax, qword [rsp + STATIC_QWORD_SIZE_byte * 0x05]
+ mov r10, qword [rsp]
+ add rsp, STATIC_QWORD_SIZE_byte * 0x06
+
+ ; return from the procedure
+ ret
+
 .end:
  ; restore the original registers
+ pop r10
  pop r9
  pop r8
  pop rdi

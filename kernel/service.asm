@@ -4,6 +4,9 @@ kernel_service:
  push rbp
  push rax
 
+ ; services do not start with reserved pages
+ xor ebp, ebp
+
  ; reset the Direction Flag
  cld
 
@@ -175,13 +178,13 @@ kernel_service:
  jnc .process_run_ready ; the input/output streams have been attached
 
  ; reclaim the task created before the stream failure
- or word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed
+ lock or qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed
  stc
  jmp .process_run_end
 
 .process_run_ready:
  ; mark the process as ready to be processed
- or word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active
+ lock or qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active
 
 .process_run_end:
  ; restore the original registers
@@ -276,17 +279,21 @@ kernel_service:
 ;\tCF flag - if the queue has overflowed
 .process_ipc_send_parent:
  ; preserve the original registers
+ push rbx
  push rdi
 
  ; fetch the PID of the parent process
  call kernel_task_active
  mov rbx, qword [rdi + KERNEL_TASK_STRUCTURE.parent]
 
- ; restore the original registers
+ ; restore the pointer register
  pop rdi
 
  ; send the message to the process
  call kernel_ipc_insert
+
+ ; restore the original register
+ pop rbx
 
  ; end of the option handling
  jmp kernel_service.end
@@ -440,6 +447,9 @@ kernel_service:
  mov rdx, qword [rdi + KERNEL_TASK_STRUCTURE.in]
 
 .process_stream_meta_selected:
+ ; block the access to the stream table
+ macro_lock kernel_stream_semaphore, 0
+
  ; store the data?
  test bl, KERNEL_SERVICE_PROCESS_STREAM_META_FLAG_set
  jz .process_stream_meta_read ; no
@@ -453,21 +463,26 @@ kernel_service:
  or byte [rdx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_meta
 
  ; end of the handling
+ macro_unlock kernel_stream_semaphore, 0
  jmp .process_stream_meta_end
 
 .process_stream_meta_read:
  ; the metadata are up to date?
  test byte [rdx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_meta
- jz .process_stream_meta_error
+ jz .process_stream_meta_locked_error
 
  ; send the metadata to the process
  mov rsi, rdx
  add rsi, KERNEL_STREAM_STRUCTURE_ENTRY.meta
- mov rdi, qword [rsp]
+ mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte] ; saved rdi
  rep movsb
 
  ; end of the procedure handling
+ macro_unlock kernel_stream_semaphore, 0
  jmp .process_stream_meta_end
+
+.process_stream_meta_locked_error:
+ macro_unlock kernel_stream_semaphore, 0
 
 .process_stream_meta_error:
  ; flag, error
@@ -501,34 +516,43 @@ kernel_service:
  call kernel_memory_alloc_task
  jc .process_list_end ; no available area
 
- ; save the pointer to the beginning and the size of the area
+ ; save the buffer pointer, the allocated pages and the working registers
  push rcx
  push rdi
+ push rdx
+ push r8
+ push r9
+ push r10
+ push r11
 
  ; number of the entries transferred to the process
  xor ebx, ebx
 
- ; complete the list with all the processes registered in the serpentine
- mov rsi, qword [rel kernel_task_address]
+ ; block the task queue while the list is copied
+ macro_lock kernel_task_semaphore, 0
 
-.process_list_reload:
- ; number of the entries in a block of the serpentine
- mov cl, STATIC_STRUCTURE_BLOCK.link / KERNEL_TASK_STRUCTURE.SIZE
+ ; write pointer, queue pointer and number of entries in the current block
+ mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte * 0x06]
+ mov rsi, qword [rel kernel_task_address]
+ mov r8, KERNEL_TASK_QUEUE_capacity
+
+ ; never walk more blocks than the allocated buffer can hold
+ mov r9, qword [rsp + STATIC_QWORD_SIZE_byte * 0x07]
 
 .process_list_loop:
- ; the entry is empty?
- cmp word [rsi + KERNEL_TASK_STRUCTURE.flags], STATIC_EMPTY
+ ; skip empty entries
+ cmp qword [rsi + KERNEL_TASK_STRUCTURE.flags], STATIC_EMPTY
  je .process_list_next ; yes
 
- ; is the process active?
- test word [rsi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active
- jz .process_list_next ; no, ignore
+ ; is the process active and not closed?
+ mov rax, qword [rsi + KERNEL_TASK_STRUCTURE.flags]
+ test rax, KERNEL_TASK_FLAG_active
+ jz .process_list_next ; no
+ test rax, KERNEL_TASK_FLAG_closed
+ jnz .process_list_next ; no
 
- ; save the pointer and the number of the entries to process in the serpentine block
- push rcx
- push rsi
-
- ; send the dedicated information about the process
+ ; command of the destination area target
+ mov r10, rdi
 
  ; PID of the process
  mov rax, qword [rsi + KERNEL_TASK_STRUCTURE.pid]
@@ -546,9 +570,9 @@ kernel_service:
  mov rax, qword [rsi + KERNEL_TASK_STRUCTURE.time]
  stosq
 
- ; unused processor time in the APIC format
- mov eax, dword [rsi + KERNEL_TASK_STRUCTURE.apic]
- stosd
+ ; accumulated processor time of the process
+ mov rax, qword [rsi + KERNEL_TASK_STRUCTURE.cpu_time]
+ stosq
 
  ; size of the memory area used by the process (without the page tables)
  mov rax, qword [rsi + KERNEL_TASK_STRUCTURE.memory]
@@ -567,13 +591,11 @@ kernel_service:
  stosb
 
  ; name of the process
+ mov r11, rsi
+ lea rsi, [r11 + KERNEL_TASK_STRUCTURE.name]
  mov ecx, eax
- add rsi, KERNEL_TASK_STRUCTURE.name
  rep movsb
-
- ; restore the pointer and the number of the entries to process in the serpentine block
- pop rsi
- pop rcx
+ mov rsi, r11
 
  ; the information about the process has been loaded
  inc rbx
@@ -583,8 +605,12 @@ kernel_service:
  add rsi, KERNEL_TASK_STRUCTURE.SIZE
 
  ; end of the entries in the block?
- dec cl
+ dec r8
  jnz .process_list_loop ; no
+
+ ; buffer full?
+ dec r9
+ jz .process_list_done ; yes
 
  ; fetch the address of the next block of the serpentine
  and si, STATIC_PAGE_mask
@@ -593,12 +619,32 @@ kernel_service:
  ; end of the serpentine?
  cmp rsi, qword [rel kernel_task_address]
  jne .process_list_reload ; no
+ jmp .process_list_done
 
- ; return the address of the area of the process list
- pop rsi
- pop rcx ; and its size in Bytes
+.process_list_reload:
+ mov r8, KERNEL_TASK_QUEUE_capacity
+ jmp .process_list_loop
+
+.process_list_done:
+ ; return the buffer pointer and its size in Bytes
+ mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 0x06]
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte * 0x07]
  shl rcx, STATIC_MULTIPLE_BY_PAGE_shift
+
+ ; release the task queue
+ macro_unlock kernel_task_semaphore, 0
+
+ ; restore the working registers
+ pop r11
+ pop r10
+ pop r9
+ pop r8
+ pop rdx
+ add rsp, STATIC_QWORD_SIZE_byte * 0x02 ; discard the saved buffer and pages
+
+ ; return the size of the list in Bytes
  mov qword [rsp], rcx
+ clc
 
 .process_list_end:
  ; restore the original registers
@@ -659,22 +705,15 @@ kernel_service:
  ; fetch the process pointer
  call kernel_task_active
 
- ; mark the process as sleeping
- or word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_sleep
-
  ; set the wake up time of the process
  add rcx, qword [rel driver_rtc_microtime]
+ mov qword [rdi + KERNEL_TASK_STRUCTURE.wake], rcx
 
-.process_sleep_wait:
- ; preemption
+ ; mark the process as sleeping
+ lock or qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_sleep
+
+ ; give up the processor until the wake up time
  int KERNEL_APIC_IRQ_number
-
- ; wake the process up?
- cmp rcx, qword [rel driver_rtc_microtime]
- ja .process_sleep_wait ; no
-
- ; remove the information about the sleep of the process
- and word [rdi + KERNEL_TASK_STRUCTURE.flags], ~KERNEL_TASK_FLAG_sleep
 
  ; restore the original registers
  pop rdi
@@ -692,14 +731,8 @@ kernel_service:
  cmp rax, rcx
  je .process_kill_error
 
- call kernel_task_pid_check
+ call kernel_task_pid_kill
  jc .process_kill_error
-
- test word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
- jnz .process_kill_error
-
- and word [rdi + KERNEL_TASK_STRUCTURE.flags], ~KERNEL_TASK_FLAG_active
- or word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed
 
  pop rdi
  clc

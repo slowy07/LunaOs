@@ -43,6 +43,9 @@ Create allocates shared object memory in the kernel, maps it into the
 calling process, assigns an ID, centers the window, inserts it in the
 object list, and makes it the active object. close, update, and
 minimize first verify that the calling PID owns the object.
+kernel_wm_irq saves rbp, clears it with xor ebp, ebp, and restores it
+before iretq. This keeps user register values out of kernel page
+accounting, since macro_library leaves a caller rbp behind.
 
 OBJECT FLAGS (kernel/header/wm.asm)
 These bits match LIBRARY_BOSU_WINDOW_FLAG_*. The object is the window.
@@ -115,5 +118,14 @@ Mouse clicks find the object under the cursor, raise it unless fixed_z,
 hide fragile objects, and send KERNEL_IPC_TYPE_MOUSE with the event,
 window ID, and coordinates relative to the window. While the left
 button is held, cursor movement moves the selected object.
-keyboard.asm sends keys to the active object only when it exists and
-has the visible flag set, using KERNEL_IPC_TYPE_KEYBOARD.
+keyboard.asm reads driver_ps2_keyboard_read, which returns ZF set when
+empty or AX = key code, BL = modifier mask, BH = event type. It sends
+the event to the active object only when it exists and has the visible
+flag set, using KERNEL_IPC_TYPE_KEYBOARD. kernel_wm_ipc_keyboard copies
+code, modifiers, and event into the KERNEL_IPC_STRUCTURE_DATA_KEYBOARD
+payload fields. The first key word stays compatible with older
+consumers.
+library_bosu_event returns CF clear with DX = key code, CL = modifier
+mask, and R8B = event type for keyboard messages. Mouse callbacks are
+unchanged. console_transfer copies all three fields into the shell IPC
+message.

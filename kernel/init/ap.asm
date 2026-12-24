@@ -26,13 +26,6 @@
  ; load the Interrupt Descriptor Table
  lidt [rel kernel_idt_header]
 
- ; ONLY ONE LOGICAL PROCESSOR AT A TIME MAY RUN THE PAGING PROCEDURE BELOW
-.wait:
- mov al, STATIC_TRUE
- xchg byte [rel kernel_init_ap_semaphore], al
- test al, al ; check whether access has been obtained
- jz .wait ; locked, try once more
-
  ; Page
 
  ; temporarily point at the page tables of the BSP
@@ -42,6 +35,12 @@
  ; set the temporary stack top pointer for the logical processor
  mov rsp, KERNEL_STACK_TEMPORARY_pointer
 
+ ; ONLY ONE LOGICAL PROCESSOR AT A TIME MAY RUN THE PAGING PROCEDURE BELOW
+ macro_lock kernel_init_ap_semaphore, 0
+
+ ; no pages reserved for this purpose
+ xor ebp, ebp
+
  ; reserve room for the PML4 table of the logical processor
  call kernel_memory_alloc_page
  jc kernel_panic_memory
@@ -50,15 +49,15 @@
  call kernel_page_drain
 
  ; page used for the page tables
- inc qword [rel kernel_page_paged_count]
+ lock inc qword [rel kernel_page_paged_count]
 
  ; prepare a separate stack/context for the logical processor
  mov rax, KERNEL_STACK_address
  mov ebx, KERNEL_PAGE_FLAG_available | KERNEL_PAGE_FLAG_write
  mov ecx, KERNEL_STACK_SIZE_byte >> STATIC_DIVIDE_BY_PAGE_shift
  mov r11, rdi ; add an entry to the PML4 of the logical processor
- xor ebp, ebp ; no pages reserved for this purpose
  call kernel_page_map_logical
+ jc kernel_panic_memory
 
  ; map the rest of the memory space following the BSP
  mov rsi, qword [rel kernel_page_pml4_address]
@@ -68,11 +67,11 @@
  mov rax, rdi
  mov cr3, rax
 
+ ; release access to the procedure
+ macro_unlock kernel_init_ap_semaphore, 0
+
  ; we set the stack top pointer to the end of the stack
  mov rsp, KERNEL_STACK_pointer
-
- ; release access to the procedure
- mov byte [rel kernel_init_ap_semaphore], STATIC_FALSE
 
  ; APIC
  call kernel_init_apic

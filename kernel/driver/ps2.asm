@@ -66,6 +66,20 @@ DRIVER_PS2_KEYBOARD_sequence_alternative equ 0xE1
 
 DRIVER_PS2_KEYBOARD_key_release equ 0x0080
 
+DRIVER_PS2_KEYBOARD_STATE_off equ 0
+DRIVER_PS2_KEYBOARD_STATE_on equ 1
+
+DRIVER_PS2_KEYBOARD_RING_SIZE equ 32
+DRIVER_PS2_KEYBOARD_RING_MASK equ DRIVER_PS2_KEYBOARD_RING_SIZE - 1
+
+ struc DRIVER_PS2_KEYBOARD_EVENT
+.code resb 2
+.modifiers resb 1
+.event resb 1
+.reserved resb 4
+.SIZE:
+ endstruc
+
 DRIVER_PS2_KEYBOARD_PRESS_BACKSPACE equ 0x0008
 DRIVER_PS2_KEYBOARD_PRESS_TAB equ 0x0009
 DRIVER_PS2_KEYBOARD_PRESS_ENTER equ 0x000D
@@ -73,7 +87,6 @@ DRIVER_PS2_KEYBOARD_PRESS_ESC equ 0x001B
 DRIVER_PS2_KEYBOARD_PRESS_CTRL_LEFT equ 0x001D
 DRIVER_PS2_KEYBOARD_PRESS_SHIFT_LEFT equ 0xE02A
 DRIVER_PS2_KEYBOARD_PRESS_SHIFT_RIGHT equ 0xE036
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_MULTIPLY equ 0xE037
 DRIVER_PS2_KEYBOARD_PRESS_ALT_LEFT equ 0xE038
 DRIVER_PS2_KEYBOARD_PRESS_CAPSLOCK equ 0xE03A
 DRIVER_PS2_KEYBOARD_PRESS_F1 equ 0xE03B
@@ -87,24 +100,10 @@ DRIVER_PS2_KEYBOARD_PRESS_F8 equ 0xE042
 DRIVER_PS2_KEYBOARD_PRESS_F9 equ 0xE043
 DRIVER_PS2_KEYBOARD_PRESS_F10 equ 0xE044
 DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK equ 0xE045
-DRIVER_PS2_KEYBOARD_PRESS_SCROLL_LOCK equ 0xE046
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_MINUS equ 0xE04A
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_4 equ 0xE14B
 DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_5 equ 0xE04C
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_6 equ 0xE14D
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_PLUS equ 0xE04E
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_7 equ 0xE047
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_8 equ 0xE048
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_9 equ 0xE049
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_1 equ 0xE14F
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_2 equ 0xE150
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_3 equ 0xE151
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_0 equ 0xE152
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_DOT equ 0xE153
 DRIVER_PS2_KEYBOARD_PRESS_F11 equ 0xE057
 DRIVER_PS2_KEYBOARD_PRESS_F12 equ 0xE158
 DRIVER_PS2_KEYBOARD_PRESS_CTRL_RIGHT equ 0xE01D
-DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_DIVIDE equ 0xE035
 DRIVER_PS2_KEYBOARD_PRESS_ALT_RIGHT equ 0xE038
 DRIVER_PS2_KEYBOARD_PRESS_HOME equ 0xE047
 DRIVER_PS2_KEYBOARD_PRESS_ARROW_UP equ 0xE048
@@ -116,58 +115,6 @@ DRIVER_PS2_KEYBOARD_PRESS_ARROW_DOWN equ 0xE050
 DRIVER_PS2_KEYBOARD_PRESS_PAGE_DOWN equ 0xE051
 DRIVER_PS2_KEYBOARD_PRESS_INSERT equ 0xE052
 DRIVER_PS2_KEYBOARD_PRESS_DELETE equ 0xE053
-DRIVER_PS2_KEYBOARD_PRESS_WIN_LEFT equ 0xE058
-DRIVER_PS2_KEYBOARD_PRESS_MOUSE_RIGHT equ 0xE05D
-
-DRIVER_PS2_KEYBOARD_RELEASE_BACKSPACE equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_BACKSPACE
-DRIVER_PS2_KEYBOARD_RELEASE_TAB equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_TAB
-DRIVER_PS2_KEYBOARD_RELEASE_ENTER equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_ENTER
-DRIVER_PS2_KEYBOARD_RELEASE_ESC equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_ESC
-DRIVER_PS2_KEYBOARD_RELEASE_CTRL_LEFT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_CTRL_LEFT
-DRIVER_PS2_KEYBOARD_RELEASE_SHIFT_LEFT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_SHIFT_LEFT
-DRIVER_PS2_KEYBOARD_RELEASE_SHIFT_RIGHT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_SHIFT_RIGHT
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_MULTIPLY equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_MULTIPLY
-DRIVER_PS2_KEYBOARD_RELEASE_ALT_LEFT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_ALT_LEFT
-DRIVER_PS2_KEYBOARD_RELEASE_CAPSLOCK equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_CAPSLOCK
-DRIVER_PS2_KEYBOARD_RELEASE_F1 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F1
-DRIVER_PS2_KEYBOARD_RELEASE_F2 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F2
-DRIVER_PS2_KEYBOARD_RELEASE_F3 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F3
-DRIVER_PS2_KEYBOARD_RELEASE_F4 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F4
-DRIVER_PS2_KEYBOARD_RELEASE_F5 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F5
-DRIVER_PS2_KEYBOARD_RELEASE_F6 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F6
-DRIVER_PS2_KEYBOARD_RELEASE_F7 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F7
-DRIVER_PS2_KEYBOARD_RELEASE_F8 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F8
-DRIVER_PS2_KEYBOARD_RELEASE_F9 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F9
-DRIVER_PS2_KEYBOARD_RELEASE_F10 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F10
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK
-DRIVER_PS2_KEYBOARD_RELEASE_SCROLL_LOCK equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_SCROLL_LOCK
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_MINUS equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_MINUS
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_4 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_4
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_5 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_5
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_6 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_6
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_PLUS equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_PLUS
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_1 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_1
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_2 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_2
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_3 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_3
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_0 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_0
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_DOT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_DOT
-DRIVER_PS2_KEYBOARD_RELEASE_F11 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F11
-DRIVER_PS2_KEYBOARD_RELEASE_F12 equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_F12
-DRIVER_PS2_KEYBOARD_RELEASE_CTRL_RIGHT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_CTRL_RIGHT
-DRIVER_PS2_KEYBOARD_RELEASE_NUMLOCK_DIVIDE equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_DIVIDE
-DRIVER_PS2_KEYBOARD_RELEASE_ALT_RIGHT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_ALT_RIGHT
-DRIVER_PS2_KEYBOARD_RELEASE_HOME equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_HOME
-DRIVER_PS2_KEYBOARD_RELEASE_ARROW_UP equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_ARROW_UP
-DRIVER_PS2_KEYBOARD_RELEASE_PAGE_UP equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_PAGE_UP
-DRIVER_PS2_KEYBOARD_RELEASE_ARROW_LEFT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_ARROW_LEFT
-DRIVER_PS2_KEYBOARD_RELEASE_ARROW_RIGHT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_ARROW_RIGHT
-DRIVER_PS2_KEYBOARD_RELEASE_END equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_END
-DRIVER_PS2_KEYBOARD_RELEASE_ARROW_DOWN equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_ARROW_DOWN
-DRIVER_PS2_KEYBOARD_RELEASE_PAGE_DOWN equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_PAGE_DOWN
-DRIVER_PS2_KEYBOARD_RELEASE_INSERT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_INSERT
-DRIVER_PS2_KEYBOARD_RELEASE_DELETE equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_DELETE
-DRIVER_PS2_KEYBOARD_RELEASE_WIN_LEFT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_WIN_LEFT
-DRIVER_PS2_KEYBOARD_RELEASE_MOUSE_RIGHT equ DRIVER_PS2_KEYBOARD_key_release + DRIVER_PS2_KEYBOARD_PRESS_MOUSE_RIGHT
 
  align STATIC_QWORD_SIZE_byte, db STATIC_EMPTY
 driver_ps2_mouse_position:
@@ -177,202 +124,448 @@ driver_ps2_mouse_type db STATIC_EMPTY
 driver_ps2_mouse_packet db STATIC_EMPTY
 driver_ps2_mouse_state dw STATIC_EMPTY
 
-driver_ps2_keyboard_sequence db STATIC_EMPTY
+ align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
+driver_ps2_keyboard_ring_head dq STATIC_EMPTY
+driver_ps2_keyboard_ring_tail dq STATIC_EMPTY
 
  align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
-driver_ps2_keyboard_cache dw STATIC_EMPTY, STATIC_EMPTY, STATIC_EMPTY, STATIC_EMPTY
+driver_ps2_keyboard_ring:
+ times DRIVER_PS2_KEYBOARD_RING_SIZE * DRIVER_PS2_KEYBOARD_EVENT.SIZE db STATIC_EMPTY
+
+driver_ps2_keyboard_prefix db STATIC_EMPTY
+driver_ps2_keyboard_pause db STATIC_EMPTY
+driver_ps2_keyboard_shift_left db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_shift_right db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_ctrl_left db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_ctrl_right db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_alt_left db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_alt_right db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_capslock db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_numlock db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_capslock_down db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_numlock_down db DRIVER_PS2_KEYBOARD_STATE_off
+driver_ps2_keyboard_modifiers db STATIC_EMPTY
 
  align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
-driver_ps2_keyboard_matrix dq driver_ps2_keyboard_matrix_low
-driver_ps2_keyboard_matrix_low dw STATIC_EMPTY
- dw DRIVER_PS2_KEYBOARD_PRESS_ESC
- db "1", 0x00 ; 0x02
- db "2", 0x00 ; 0x03
- db "3", 0x00 ; 0x04
- db "4", 0x00 ; 0x05
- db "5", 0x00 ; 0x06
- db "6", 0x00 ; 0x07
- db "7", 0x00 ; 0x08
- db "8", 0x00 ; 0x09
- db "9", 0x00 ; 0x0A
- db "0", 0x00 ; 0x0B
- db "-", 0x00 ; 0x0C
- db "=", 0x00 ; 0x0D
- dw DRIVER_PS2_KEYBOARD_PRESS_BACKSPACE
- dw DRIVER_PS2_KEYBOARD_PRESS_TAB
- db "q", 0x00 ; 0x10
- db "w", 0x00 ; 0x11
- db "e", 0x00 ; 0x12
- db "r", 0x00 ; 0x13
- db "t", 0x00 ; 0x14
- db "y", 0x00 ; 0x15
- db "u", 0x00 ; 0x16
- db "i", 0x00 ; 0x17
- db "o", 0x00 ; 0x18
- db "p", 0x00 ; 0x19
- db "[", 0x00 ; 0x1A
- db "]", 0x00 ; 0x1B
- dw DRIVER_PS2_KEYBOARD_PRESS_ENTER
- dw DRIVER_PS2_KEYBOARD_PRESS_CTRL_LEFT
- db "a", 0x00 ; 0x1E
- db "s", 0x00 ; 0x1F
- db "d", 0x00 ; 0x20
- db "f", 0x00 ; 0x21
- db "g", 0x00 ; 0x22
- db "h", 0x00 ; 0x23
- db "j", 0x00 ; 0x24
- db "k", 0x00 ; 0x25
- db "l", 0x00 ; 0x26
- db ";", 0x00 ; 0x27
- db "'", 0x00 ; 0x28
- db "`", 0x00 ; 0x29
- dw DRIVER_PS2_KEYBOARD_PRESS_SHIFT_LEFT
- db "\",	0x00				; 0x2B
- db "z", 0x00 ; 0x2C
- db "x", 0x00 ; 0x2D
- db "c", 0x00 ; 0x2E
- db "v", 0x00 ; 0x2F
- db "b", 0x00 ; 0x30
- db "n", 0x00 ; 0x31
- db "m", 0x00 ; 0x32
- db ",", 0x00 ; 0x33
- db ".", 0x00 ; 0x34
- db "/", 0x00 ; 0x35
- dw DRIVER_PS2_KEYBOARD_PRESS_SHIFT_RIGHT ; 0x36
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_MULTIPLY
- dw DRIVER_PS2_KEYBOARD_PRESS_ALT_LEFT ; 0x38
- dw " ", 0x00 ; 0x39
- dw DRIVER_PS2_KEYBOARD_PRESS_CAPSLOCK ; 0x3A
- dw DRIVER_PS2_KEYBOARD_PRESS_F1
- dw DRIVER_PS2_KEYBOARD_PRESS_F2
- dw DRIVER_PS2_KEYBOARD_PRESS_F3
- dw DRIVER_PS2_KEYBOARD_PRESS_F4
- dw DRIVER_PS2_KEYBOARD_PRESS_F5
- dw DRIVER_PS2_KEYBOARD_PRESS_F6 ; 0x40
- dw DRIVER_PS2_KEYBOARD_PRESS_F7
- dw DRIVER_PS2_KEYBOARD_PRESS_F8
- dw DRIVER_PS2_KEYBOARD_PRESS_F9
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK
- dw STATIC_EMPTY
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_7 ; 0x47
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_8 ; 0x48
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_9 ; 0x49
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_MINUS ; 0x4A
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_4 ; 0x4B
+driver_ps2_keyboard_matrix_normal:
+ dw STATIC_EMPTY ; 0x00
+ dw DRIVER_PS2_KEYBOARD_PRESS_ESC ; 0x01 ESC
+ dw 0x0031 ; 0x02 '1'
+ dw 0x0032 ; 0x03 '2'
+ dw 0x0033 ; 0x04 '3'
+ dw 0x0034 ; 0x05 '4'
+ dw 0x0035 ; 0x06 '5'
+ dw 0x0036 ; 0x07 '6'
+ dw 0x0037 ; 0x08 '7'
+ dw 0x0038 ; 0x09 '8'
+ dw 0x0039 ; 0x0A '9'
+ dw 0x0030 ; 0x0B '0'
+ dw 0x002D ; 0x0C '-'
+ dw 0x003D ; 0x0D '='
+ dw DRIVER_PS2_KEYBOARD_PRESS_BACKSPACE ; 0x0E BACKSPACE
+ dw DRIVER_PS2_KEYBOARD_PRESS_TAB ; 0x0F TAB
+ dw 0x0071 ; 0x10 'q'
+ dw 0x0077 ; 0x11 'w'
+ dw 0x0065 ; 0x12 'e'
+ dw 0x0072 ; 0x13 'r'
+ dw 0x0074 ; 0x14 't'
+ dw 0x0079 ; 0x15 'y'
+ dw 0x0075 ; 0x16 'u'
+ dw 0x0069 ; 0x17 'i'
+ dw 0x006F ; 0x18 'o'
+ dw 0x0070 ; 0x19 'p'
+ dw 0x005B ; 0x1A '['
+ dw 0x005D ; 0x1B ']'
+ dw DRIVER_PS2_KEYBOARD_PRESS_ENTER ; 0x1C ENTER
+ dw DRIVER_PS2_KEYBOARD_PRESS_CTRL_LEFT ; 0x1D CTRL_LEFT
+ dw 0x0061 ; 0x1E 'a'
+ dw 0x0073 ; 0x1F 's'
+ dw 0x0064 ; 0x20 'd'
+ dw 0x0066 ; 0x21 'f'
+ dw 0x0067 ; 0x22 'g'
+ dw 0x0068 ; 0x23 'h'
+ dw 0x006A ; 0x24 'j'
+ dw 0x006B ; 0x25 'k'
+ dw 0x006C ; 0x26 'l'
+ dw 0x003B ; 0x27 ';'
+ dw 0x0027 ; 0x28 "'"
+ dw 0x0060 ; 0x29 '`'
+ dw DRIVER_PS2_KEYBOARD_PRESS_SHIFT_LEFT ; 0x2A SHIFT_LEFT
+ dw 0x005C ; 0x2B '\\'
+ dw 0x007A ; 0x2C 'z'
+ dw 0x0078 ; 0x2D 'x'
+ dw 0x0063 ; 0x2E 'c'
+ dw 0x0076 ; 0x2F 'v'
+ dw 0x0062 ; 0x30 'b'
+ dw 0x006E ; 0x31 'n'
+ dw 0x006D ; 0x32 'm'
+ dw 0x002C ; 0x33 ','
+ dw 0x002E ; 0x34 '.'
+ dw 0x002F ; 0x35 '/'
+ dw DRIVER_PS2_KEYBOARD_PRESS_SHIFT_RIGHT ; 0x36 SHIFT_RIGHT
+ dw 0x002A ; 0x37 '*' keypad multiply
+ dw DRIVER_PS2_KEYBOARD_PRESS_ALT_LEFT ; 0x38 ALT_LEFT
+ dw 0x0020 ; 0x39 space
+ dw DRIVER_PS2_KEYBOARD_PRESS_CAPSLOCK ; 0x3A CAPSLOCK
+ dw DRIVER_PS2_KEYBOARD_PRESS_F1 ; 0x3B F1
+ dw DRIVER_PS2_KEYBOARD_PRESS_F2 ; 0x3C F2
+ dw DRIVER_PS2_KEYBOARD_PRESS_F3 ; 0x3D F3
+ dw DRIVER_PS2_KEYBOARD_PRESS_F4 ; 0x3E F4
+ dw DRIVER_PS2_KEYBOARD_PRESS_F5 ; 0x3F F5
+ dw DRIVER_PS2_KEYBOARD_PRESS_F6 ; 0x40 F6
+ dw DRIVER_PS2_KEYBOARD_PRESS_F7 ; 0x41 F7
+ dw DRIVER_PS2_KEYBOARD_PRESS_F8 ; 0x42 F8
+ dw DRIVER_PS2_KEYBOARD_PRESS_F9 ; 0x43 F9
+ dw DRIVER_PS2_KEYBOARD_PRESS_F10 ; 0x44 F10
+ dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK ; 0x45 NUMLOCK
+ dw STATIC_EMPTY ; 0x46
+ dw 0x0037 ; 0x47 '7'
+ dw 0x0038 ; 0x48 '8'
+ dw 0x0039 ; 0x49 '9'
+ dw 0x002D ; 0x4A '-'
+ dw 0x0034 ; 0x4B '4'
+ dw 0x0035 ; 0x4C '5'
+ dw 0x0036 ; 0x4D '6'
+ dw 0x002B ; 0x4E '+'
+ dw 0x0031 ; 0x4F '1'
+ dw 0x0032 ; 0x50 '2'
+ dw 0x0033 ; 0x51 '3'
+ dw 0x0030 ; 0x52 '0'
+ dw 0x002E ; 0x53 '.'
+ dw STATIC_EMPTY ; 0x54
+ dw STATIC_EMPTY ; 0x55
+ dw STATIC_EMPTY ; 0x56
+ dw DRIVER_PS2_KEYBOARD_PRESS_F11 ; 0x57 F11
+ dw DRIVER_PS2_KEYBOARD_PRESS_F12 ; 0x58 F12
+ dw STATIC_EMPTY ; 0x59
+ dw STATIC_EMPTY ; 0x5A
+ dw STATIC_EMPTY ; 0x5B
+ dw STATIC_EMPTY ; 0x5C
+ dw STATIC_EMPTY ; 0x5D
+ dw STATIC_EMPTY ; 0x5E
+ dw STATIC_EMPTY ; 0x5F
+ dw STATIC_EMPTY ; 0x60
+ dw STATIC_EMPTY ; 0x61
+ dw STATIC_EMPTY ; 0x62
+ dw STATIC_EMPTY ; 0x63
+ dw STATIC_EMPTY ; 0x64
+ dw STATIC_EMPTY ; 0x65
+ dw STATIC_EMPTY ; 0x66
+ dw STATIC_EMPTY ; 0x67
+ dw STATIC_EMPTY ; 0x68
+ dw STATIC_EMPTY ; 0x69
+ dw STATIC_EMPTY ; 0x6A
+ dw STATIC_EMPTY ; 0x6B
+ dw STATIC_EMPTY ; 0x6C
+ dw STATIC_EMPTY ; 0x6D
+ dw STATIC_EMPTY ; 0x6E
+ dw STATIC_EMPTY ; 0x6F
+ dw STATIC_EMPTY ; 0x70
+ dw STATIC_EMPTY ; 0x71
+ dw STATIC_EMPTY ; 0x72
+ dw STATIC_EMPTY ; 0x73
+ dw STATIC_EMPTY ; 0x74
+ dw STATIC_EMPTY ; 0x75
+ dw STATIC_EMPTY ; 0x76
+ dw STATIC_EMPTY ; 0x77
+ dw STATIC_EMPTY ; 0x78
+ dw STATIC_EMPTY ; 0x79
+ dw STATIC_EMPTY ; 0x7A
+ dw STATIC_EMPTY ; 0x7B
+ dw STATIC_EMPTY ; 0x7C
+ dw STATIC_EMPTY ; 0x7D
+ dw STATIC_EMPTY ; 0x7E
+ dw STATIC_EMPTY ; 0x7F
+
+driver_ps2_keyboard_matrix_normal_shift:
+ dw STATIC_EMPTY ; 0x00
+ dw STATIC_EMPTY ; 0x01
+ dw 0x0021 ; 0x02 '!'
+ dw 0x0040 ; 0x03 '@'
+ dw 0x0023 ; 0x04 '#'
+ dw 0x0024 ; 0x05 '$'
+ dw 0x0025 ; 0x06 '%'
+ dw 0x005E ; 0x07 '^'
+ dw 0x0026 ; 0x08 '&'
+ dw 0x002A ; 0x09 '*'
+ dw 0x0028 ; 0x0A '('
+ dw 0x0029 ; 0x0B ')'
+ dw 0x005F ; 0x0C '_'
+ dw 0x002B ; 0x0D '+'
+ dw STATIC_EMPTY ; 0x0E
+ dw STATIC_EMPTY ; 0x0F
+ dw 0x0051 ; 0x10 'Q'
+ dw 0x0057 ; 0x11 'W'
+ dw 0x0045 ; 0x12 'E'
+ dw 0x0052 ; 0x13 'R'
+ dw 0x0054 ; 0x14 'T'
+ dw 0x0059 ; 0x15 'Y'
+ dw 0x0055 ; 0x16 'U'
+ dw 0x0049 ; 0x17 'I'
+ dw 0x004F ; 0x18 'O'
+ dw 0x0050 ; 0x19 'P'
+ dw 0x007B ; 0x1A '{'
+ dw 0x007D ; 0x1B '}'
+ dw STATIC_EMPTY ; 0x1C
+ dw STATIC_EMPTY ; 0x1D
+ dw 0x0041 ; 0x1E 'A'
+ dw 0x0053 ; 0x1F 'S'
+ dw 0x0044 ; 0x20 'D'
+ dw 0x0046 ; 0x21 'F'
+ dw 0x0047 ; 0x22 'G'
+ dw 0x0048 ; 0x23 'H'
+ dw 0x004A ; 0x24 'J'
+ dw 0x004B ; 0x25 'K'
+ dw 0x004C ; 0x26 'L'
+ dw 0x003A ; 0x27 ':'
+ dw 0x0022 ; 0x28 '"'
+ dw 0x007E ; 0x29 '~'
+ dw STATIC_EMPTY ; 0x2A
+ dw 0x007C ; 0x2B '|'
+ dw 0x005A ; 0x2C 'Z'
+ dw 0x0058 ; 0x2D 'X'
+ dw 0x0043 ; 0x2E 'C'
+ dw 0x0056 ; 0x2F 'V'
+ dw 0x0042 ; 0x30 'B'
+ dw 0x004E ; 0x31 'N'
+ dw 0x004D ; 0x32 'M'
+ dw 0x003C ; 0x33 '<'
+ dw 0x003E ; 0x34 '>'
+ dw 0x003F ; 0x35 '?'
+ dw STATIC_EMPTY ; 0x36
+ dw STATIC_EMPTY ; 0x37
+ dw STATIC_EMPTY ; 0x38
+ dw STATIC_EMPTY ; 0x39
+ dw STATIC_EMPTY ; 0x3A
+ dw STATIC_EMPTY ; 0x3B
+ dw STATIC_EMPTY ; 0x3C
+ dw STATIC_EMPTY ; 0x3D
+ dw STATIC_EMPTY ; 0x3E
+ dw STATIC_EMPTY ; 0x3F
+ dw STATIC_EMPTY ; 0x40
+ dw STATIC_EMPTY ; 0x41
+ dw STATIC_EMPTY ; 0x42
+ dw STATIC_EMPTY ; 0x43
+ dw STATIC_EMPTY ; 0x44
+ dw STATIC_EMPTY ; 0x45
+ dw STATIC_EMPTY ; 0x46
+ dw STATIC_EMPTY ; 0x47
+ dw STATIC_EMPTY ; 0x48
+ dw STATIC_EMPTY ; 0x49
+ dw STATIC_EMPTY ; 0x4A
+ dw STATIC_EMPTY ; 0x4B
+ dw STATIC_EMPTY ; 0x4C
+ dw STATIC_EMPTY ; 0x4D
+ dw STATIC_EMPTY ; 0x4E
+ dw STATIC_EMPTY ; 0x4F
+ dw STATIC_EMPTY ; 0x50
+ dw STATIC_EMPTY ; 0x51
+ dw STATIC_EMPTY ; 0x52
+ dw STATIC_EMPTY ; 0x53
+ dw STATIC_EMPTY ; 0x54
+ dw STATIC_EMPTY ; 0x55
+ dw STATIC_EMPTY ; 0x56
+ dw STATIC_EMPTY ; 0x57
+ dw STATIC_EMPTY ; 0x58
+ dw STATIC_EMPTY ; 0x59
+ dw STATIC_EMPTY ; 0x5A
+ dw STATIC_EMPTY ; 0x5B
+ dw STATIC_EMPTY ; 0x5C
+ dw STATIC_EMPTY ; 0x5D
+ dw STATIC_EMPTY ; 0x5E
+ dw STATIC_EMPTY ; 0x5F
+ dw STATIC_EMPTY ; 0x60
+ dw STATIC_EMPTY ; 0x61
+ dw STATIC_EMPTY ; 0x62
+ dw STATIC_EMPTY ; 0x63
+ dw STATIC_EMPTY ; 0x64
+ dw STATIC_EMPTY ; 0x65
+ dw STATIC_EMPTY ; 0x66
+ dw STATIC_EMPTY ; 0x67
+ dw STATIC_EMPTY ; 0x68
+ dw STATIC_EMPTY ; 0x69
+ dw STATIC_EMPTY ; 0x6A
+ dw STATIC_EMPTY ; 0x6B
+ dw STATIC_EMPTY ; 0x6C
+ dw STATIC_EMPTY ; 0x6D
+ dw STATIC_EMPTY ; 0x6E
+ dw STATIC_EMPTY ; 0x6F
+ dw STATIC_EMPTY ; 0x70
+ dw STATIC_EMPTY ; 0x71
+ dw STATIC_EMPTY ; 0x72
+ dw STATIC_EMPTY ; 0x73
+ dw STATIC_EMPTY ; 0x74
+ dw STATIC_EMPTY ; 0x75
+ dw STATIC_EMPTY ; 0x76
+ dw STATIC_EMPTY ; 0x77
+ dw STATIC_EMPTY ; 0x78
+ dw STATIC_EMPTY ; 0x79
+ dw STATIC_EMPTY ; 0x7A
+ dw STATIC_EMPTY ; 0x7B
+ dw STATIC_EMPTY ; 0x7C
+ dw STATIC_EMPTY ; 0x7D
+ dw STATIC_EMPTY ; 0x7E
+ dw STATIC_EMPTY ; 0x7F
+
+driver_ps2_keyboard_matrix_extended:
+ dw STATIC_EMPTY ; 0x00
+ dw STATIC_EMPTY ; 0x01
+ dw STATIC_EMPTY ; 0x02
+ dw STATIC_EMPTY ; 0x03
+ dw STATIC_EMPTY ; 0x04
+ dw STATIC_EMPTY ; 0x05
+ dw STATIC_EMPTY ; 0x06
+ dw STATIC_EMPTY ; 0x07
+ dw STATIC_EMPTY ; 0x08
+ dw STATIC_EMPTY ; 0x09
+ dw STATIC_EMPTY ; 0x0A
+ dw STATIC_EMPTY ; 0x0B
+ dw STATIC_EMPTY ; 0x0C
+ dw STATIC_EMPTY ; 0x0D
+ dw STATIC_EMPTY ; 0x0E
+ dw STATIC_EMPTY ; 0x0F
+ dw STATIC_EMPTY ; 0x10
+ dw STATIC_EMPTY ; 0x11
+ dw STATIC_EMPTY ; 0x12
+ dw STATIC_EMPTY ; 0x13
+ dw STATIC_EMPTY ; 0x14
+ dw STATIC_EMPTY ; 0x15
+ dw STATIC_EMPTY ; 0x16
+ dw STATIC_EMPTY ; 0x17
+ dw STATIC_EMPTY ; 0x18
+ dw STATIC_EMPTY ; 0x19
+ dw STATIC_EMPTY ; 0x1A
+ dw STATIC_EMPTY ; 0x1B
+ dw DRIVER_PS2_KEYBOARD_PRESS_ENTER ; 0x1C keypad Enter
+ dw DRIVER_PS2_KEYBOARD_PRESS_CTRL_RIGHT ; 0x1D CTRL_RIGHT
+ dw STATIC_EMPTY ; 0x1E
+ dw STATIC_EMPTY ; 0x1F
+ dw STATIC_EMPTY ; 0x20
+ dw STATIC_EMPTY ; 0x21
+ dw STATIC_EMPTY ; 0x22
+ dw STATIC_EMPTY ; 0x23
+ dw STATIC_EMPTY ; 0x24
+ dw STATIC_EMPTY ; 0x25
+ dw STATIC_EMPTY ; 0x26
+ dw STATIC_EMPTY ; 0x27
+ dw STATIC_EMPTY ; 0x28
+ dw STATIC_EMPTY ; 0x29
+ dw STATIC_EMPTY ; 0x2A
+ dw STATIC_EMPTY ; 0x2B
+ dw STATIC_EMPTY ; 0x2C
+ dw STATIC_EMPTY ; 0x2D
+ dw STATIC_EMPTY ; 0x2E
+ dw STATIC_EMPTY ; 0x2F
+ dw STATIC_EMPTY ; 0x30
+ dw STATIC_EMPTY ; 0x31
+ dw STATIC_EMPTY ; 0x32
+ dw STATIC_EMPTY ; 0x33
+ dw STATIC_EMPTY ; 0x34
+ dw 0x002F ; 0x35 '/' keypad divide
+ dw STATIC_EMPTY ; 0x36
+ dw STATIC_EMPTY ; 0x37
+ dw DRIVER_PS2_KEYBOARD_PRESS_ALT_RIGHT ; 0x38 ALT_RIGHT
+ dw STATIC_EMPTY ; 0x39
+ dw STATIC_EMPTY ; 0x3A
+ dw STATIC_EMPTY ; 0x3B
+ dw STATIC_EMPTY ; 0x3C
+ dw STATIC_EMPTY ; 0x3D
+ dw STATIC_EMPTY ; 0x3E
+ dw STATIC_EMPTY ; 0x3F
+ dw STATIC_EMPTY ; 0x40
+ dw STATIC_EMPTY ; 0x41
+ dw STATIC_EMPTY ; 0x42
+ dw STATIC_EMPTY ; 0x43
+ dw STATIC_EMPTY ; 0x44
+ dw STATIC_EMPTY ; 0x45
+ dw STATIC_EMPTY ; 0x46
+ dw DRIVER_PS2_KEYBOARD_PRESS_HOME ; 0x47 HOME
+ dw DRIVER_PS2_KEYBOARD_PRESS_ARROW_UP ; 0x48 ARROW_UP
+ dw DRIVER_PS2_KEYBOARD_PRESS_PAGE_UP ; 0x49 PAGE_UP
+ dw STATIC_EMPTY ; 0x4A
+ dw DRIVER_PS2_KEYBOARD_PRESS_ARROW_LEFT ; 0x4B ARROW_LEFT
+ dw STATIC_EMPTY ; 0x4C
+ dw DRIVER_PS2_KEYBOARD_PRESS_ARROW_RIGHT ; 0x4D ARROW_RIGHT
+ dw STATIC_EMPTY ; 0x4E
+ dw DRIVER_PS2_KEYBOARD_PRESS_END ; 0x4F END
+ dw DRIVER_PS2_KEYBOARD_PRESS_ARROW_DOWN ; 0x50 ARROW_DOWN
+ dw DRIVER_PS2_KEYBOARD_PRESS_PAGE_DOWN ; 0x51 PAGE_DOWN
+ dw DRIVER_PS2_KEYBOARD_PRESS_INSERT ; 0x52 INSERT
+ dw DRIVER_PS2_KEYBOARD_PRESS_DELETE ; 0x53 DELETE
+ dw STATIC_EMPTY ; 0x54
+ dw STATIC_EMPTY ; 0x55
+ dw STATIC_EMPTY ; 0x56
+ dw STATIC_EMPTY ; 0x57
+ dw STATIC_EMPTY ; 0x58
+ dw STATIC_EMPTY ; 0x59
+ dw STATIC_EMPTY ; 0x5A
+ dw STATIC_EMPTY ; 0x5B
+ dw STATIC_EMPTY ; 0x5C
+ dw STATIC_EMPTY ; 0x5D
+ dw STATIC_EMPTY ; 0x5E
+ dw STATIC_EMPTY ; 0x5F
+ dw STATIC_EMPTY ; 0x60
+ dw STATIC_EMPTY ; 0x61
+ dw STATIC_EMPTY ; 0x62
+ dw STATIC_EMPTY ; 0x63
+ dw STATIC_EMPTY ; 0x64
+ dw STATIC_EMPTY ; 0x65
+ dw STATIC_EMPTY ; 0x66
+ dw STATIC_EMPTY ; 0x67
+ dw STATIC_EMPTY ; 0x68
+ dw STATIC_EMPTY ; 0x69
+ dw STATIC_EMPTY ; 0x6A
+ dw STATIC_EMPTY ; 0x6B
+ dw STATIC_EMPTY ; 0x6C
+ dw STATIC_EMPTY ; 0x6D
+ dw STATIC_EMPTY ; 0x6E
+ dw STATIC_EMPTY ; 0x6F
+ dw STATIC_EMPTY ; 0x70
+ dw STATIC_EMPTY ; 0x71
+ dw STATIC_EMPTY ; 0x72
+ dw STATIC_EMPTY ; 0x73
+ dw STATIC_EMPTY ; 0x74
+ dw STATIC_EMPTY ; 0x75
+ dw STATIC_EMPTY ; 0x76
+ dw STATIC_EMPTY ; 0x77
+ dw STATIC_EMPTY ; 0x78
+ dw STATIC_EMPTY ; 0x79
+ dw STATIC_EMPTY ; 0x7A
+ dw STATIC_EMPTY ; 0x7B
+ dw STATIC_EMPTY ; 0x7C
+ dw STATIC_EMPTY ; 0x7D
+ dw STATIC_EMPTY ; 0x7E
+ dw STATIC_EMPTY ; 0x7F
+
+driver_ps2_keyboard_keypad_digits:
+ dw 0x0037 ; 0x47 '7'
+ dw 0x0038 ; 0x48 '8'
+ dw 0x0039 ; 0x49 '9'
+ dw 0x002D ; 0x4A '-'
+ dw 0x0034 ; 0x4B '4'
+ dw 0x0035 ; 0x4C '5'
+ dw 0x0036 ; 0x4D '6'
+ dw 0x002B ; 0x4E '+'
+ dw 0x0031 ; 0x4F '1'
+ dw 0x0032 ; 0x50 '2'
+ dw 0x0033 ; 0x51 '3'
+ dw 0x0030 ; 0x52 '0'
+ dw 0x002E ; 0x53 '.'
+
+driver_ps2_keyboard_keypad_navigation:
+ dw DRIVER_PS2_KEYBOARD_PRESS_HOME ; 0x47
+ dw DRIVER_PS2_KEYBOARD_PRESS_ARROW_UP ; 0x48
+ dw DRIVER_PS2_KEYBOARD_PRESS_PAGE_UP ; 0x49
+ dw 0x002D ; 0x4A '-'
+ dw DRIVER_PS2_KEYBOARD_PRESS_ARROW_LEFT ; 0x4B
  dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_5 ; 0x4C
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_6 ; 0x4D
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_PLUS ; 0x4E
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_1 ; 0x4F
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_2 ; 0x50
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_3 ; 0x51
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_0 ; 0x52
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_DOT ; 0x53
- dw STATIC_EMPTY
- dw STATIC_EMPTY
- dw STATIC_EMPTY
- dw STATIC_EMPTY
- dw DRIVER_PS2_KEYBOARD_PRESS_F11
- dw DRIVER_PS2_KEYBOARD_PRESS_F12
-driver_ps2_keyboard_matrix_high dw STATIC_EMPTY
- dw DRIVER_PS2_KEYBOARD_PRESS_ESC
- db "!", 0x00 ; 0x02
- db "@", 0x00 ; 0x03
- db "#", 0x00 ; 0x04
- db "$", 0x00 ; 0x05
- db "%", 0x00 ; 0x06
- db "^", 0x00 ; 0x07
- db "&", 0x00 ; 0x08
- db "*", 0x00 ; 0x09
- db "(", 0x00 ; 0x0A
- db ")", 0x00 ; 0x0B
- db "_", 0x00 ; 0x0C
- db "+", 0x00 ; 0x0D
- dw DRIVER_PS2_KEYBOARD_PRESS_BACKSPACE
- dw DRIVER_PS2_KEYBOARD_PRESS_TAB
- db "Q", 0x00 ; 0x10
- db "W", 0x00 ; 0x11
- db "E", 0x00 ; 0x12
- db "R", 0x00 ; 0x13
- db "T", 0x00 ; 0x14
- db "Y", 0x00 ; 0x15
- db "U", 0x00 ; 0x16
- db "I", 0x00 ; 0x17
- db "O", 0x00 ; 0x18
- db "P", 0x00 ; 0x19
- db "{", 0x00 ; 0x1A
- db "}", 0x00 ; 0x1B
- dw DRIVER_PS2_KEYBOARD_PRESS_ENTER
- dw DRIVER_PS2_KEYBOARD_PRESS_CTRL_LEFT
- db "A", 0x00 ; 0x1E
- db "S", 0x00 ; 0x1F
- db "D", 0x00 ; 0x20
- db "F", 0x00 ; 0x21
- db "G", 0x00 ; 0x22
- db "H", 0x00 ; 0x23
- db "J", 0x00 ; 0x24
- db "K", 0x00 ; 0x25
- db "L", 0x00 ; 0x26
- db ":", 0x00 ; 0x27
- db '"', 0x00 ; 0x28	"
- db "~", 0x00 ; 0x29
- dw DRIVER_PS2_KEYBOARD_PRESS_SHIFT_LEFT
- db "|", 0x00 ; 0x2B
- db "Z", 0x00 ; 0x2C
- db "X", 0x00 ; 0x2D
- db "C", 0x00 ; 0x2E
- db "V", 0x00 ; 0x2F
- db "B", 0x00 ; 0x30
- db "N", 0x00 ; 0x31
- db "M", 0x00 ; 0x32
- db "<", 0x00 ; 0x33
- db ">", 0x00 ; 0x34
- db "?", 0x00 ; 0x35
- dw DRIVER_PS2_KEYBOARD_PRESS_SHIFT_RIGHT
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_MULTIPLY
- dw DRIVER_PS2_KEYBOARD_PRESS_ALT_LEFT
- dw STATIC_EMPTY
- dw DRIVER_PS2_KEYBOARD_PRESS_CAPSLOCK
- dw DRIVER_PS2_KEYBOARD_PRESS_F1
- dw DRIVER_PS2_KEYBOARD_PRESS_F2
- dw DRIVER_PS2_KEYBOARD_PRESS_F3
- dw DRIVER_PS2_KEYBOARD_PRESS_F4
- dw DRIVER_PS2_KEYBOARD_PRESS_F5
- dw DRIVER_PS2_KEYBOARD_PRESS_F6
- dw DRIVER_PS2_KEYBOARD_PRESS_F7
- dw DRIVER_PS2_KEYBOARD_PRESS_F8
- dw DRIVER_PS2_KEYBOARD_PRESS_F9
- dw DRIVER_PS2_KEYBOARD_PRESS_F10
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK
- dw DRIVER_PS2_KEYBOARD_PRESS_SCROLL_LOCK
- dw STATIC_EMPTY
- dw STATIC_EMPTY
- dw STATIC_EMPTY
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_MINUS
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_4
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_5
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_6
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_PLUS
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_1
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_2
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_3
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_0
- dw DRIVER_PS2_KEYBOARD_PRESS_NUMLOCK_DOT
- dw STATIC_EMPTY
- dw STATIC_EMPTY
- dw STATIC_EMPTY
- dw DRIVER_PS2_KEYBOARD_PRESS_F11
- dw DRIVER_PS2_KEYBOARD_PRESS_F12
-
-driver_ps2_keyboard_ctrl_semaphore db STATIC_FALSE
-driver_ps2_keyboard_shift_left_semaphore db STATIC_FALSE
-driver_ps2_keyboard_shift_right_semaphore db STATIC_FALSE
-driver_ps2_keyboard_alt_semaphore db STATIC_FALSE
-driver_ps2_keyboard_capslock_semaphore db STATIC_FALSE
-
-driver_ps2_string_debug db "Driver PS2: key 0x"
-driver_ps2_string_scancode dd STATIC_EMPTY
- db STATIC_SCANCODE_RETURN, STATIC_SCANCODE_NEW_LINE, STATIC_SCANCODE_TERMINATOR
-driver_ps2_string_debug_end:
+ dw DRIVER_PS2_KEYBOARD_PRESS_ARROW_RIGHT ; 0x4D
+ dw 0x002B ; 0x4E '+'
+ dw DRIVER_PS2_KEYBOARD_PRESS_END ; 0x4F
+ dw DRIVER_PS2_KEYBOARD_PRESS_ARROW_DOWN ; 0x50
+ dw DRIVER_PS2_KEYBOARD_PRESS_PAGE_DOWN ; 0x51
+ dw DRIVER_PS2_KEYBOARD_PRESS_INSERT ; 0x52
+ dw DRIVER_PS2_KEYBOARD_PRESS_DELETE ; 0x53
 
 driver_ps2_mouse:
  ; preserve the original registers
@@ -405,7 +598,7 @@ driver_ps2_mouse:
  bt ax, DRIVER_PS2_DEVICE_MOUSE_PACKET_OVERFLOW_x
  jc .end ; yes, drop the packet
 
- ; overflow on the X axis
+ ; overflow on the Y axis
  bt ax, DRIVER_PS2_DEVICE_MOUSE_PACKET_OVERFLOW_y
  jc .end ; yes, drop the packet
 
@@ -471,10 +664,10 @@ driver_ps2_mouse:
  ; correct the sign
  neg al
 
- ; move the pointer left
+ ; move the pointer up
  add dx, ax
 
- ; pointer below the screen on the X axis?
+ ; pointer off the screen on the Y axis?
  cmp dx, word [rel kernel_video_height_pixel]
  jb .ready ; no, end of packet handling
 
@@ -486,11 +679,11 @@ driver_ps2_mouse:
  jmp .ready
 
 .y_unsigned:
- ; move the pointer right
+ ; move the pointer down
  sub dx, ax
  jns .ready ; end of packet handling
 
- ; correct the position on the X axis
+ ; correct the position on the Y axis
  xor dx, dx
 
 .ready:
@@ -511,118 +704,45 @@ driver_ps2_mouse:
  ; return from the hardware interrupt
  iretq
 
-; output:
-;	ZF flag, set if there is no key
-;	ax - ASCII code of the key
-driver_ps2_keyboard_pull:
- ; preserve the original registers
- push rsi
-
- ; fetch the controller state
- in al, DRIVER_PS2_PORT_COMMAND_OR_STATUS
-
- ; data ready?
- test al, DRIVER_PS2_STATUS_output
- jz .end
-
- ; fetch the key code from the keyboard hardware buffer
- xor eax, eax ; clear the accumulator
- in al, DRIVER_PS2_PORT_DATA
-
- ; sequence to start?
- cmp al, DRIVER_PS2_KEYBOARD_sequence
- je .sequence ; yes
-
- ; sequence to start?
- cmp al, DRIVER_PS2_KEYBOARD_sequence_alternative
- je .sequence ; yes
-
- ; sequence started?
- cmp byte [rel driver_ps2_keyboard_sequence], STATIC_EMPTY
- je .no_sequence ; no
-
- ; combine the key code
- xor ah, ah
- xchg ah, byte [rel driver_ps2_keyboard_sequence]
-
- ; store the key code in the keyboard buffer
- jmp .save
-
-.sequence:
- ; keep the type of the sequence that has started
- mov byte [rel driver_ps2_keyboard_sequence], al
-
- ; end of interrupt handling
- jmp .end
-
-.no_sequence:
- ; point at the scancode table
- mov rsi, qword [rel driver_ps2_keyboard_matrix]
-
- ; key code outside the table?
- cmp al, DRIVER_PS2_KEYBOARD_key_release
- jb .inside ; no
-
- ; correct the scancode
- sub al, DRIVER_PS2_KEYBOARD_key_release
-
- ; fetch the key code from the scancode
- mov ax, word [rsi + rax * STATIC_WORD_SIZE_byte]
-
- ; correct the key code
- add al, DRIVER_PS2_KEYBOARD_key_release
-
- ; store the key code
- jmp .save
-
-.inside:
- ; fetch the key code from the scancode
- mov ax, word [rsi + rax * STATIC_WORD_SIZE_byte]
-
-.save:
- ; preserve the original registers
- push rbx
- push rcx
- push rdx
- push rdi
-
- ; turn the value into a string
- mov bl, STATIC_NUMBER_SYSTEM_hexadecimal
- mov ecx, 4 ; prefix
- mov dl, STATIC_SCANCODE_DIGIT_0 ; fill up with ZERO values
- mov rdi, driver_ps2_string_scancode
- macro_library LIBRARY_STRUCTURE_ENTRY.integer_to_string
-
- ; send the string to the COM1 serial port
- mov rsi, driver_ps2_string_debug
- call driver_serial_send
-
- ; restore the original registers
- pop rdi
- pop rdx
- pop rcx
- pop rbx
-
- ; switch the keyboard table if the matching sequence occurred
- call driver_ps2_keyboard_shift
-
-.end:
- ; restore the original registers
- pop rsi
-
- ; return from the procedure
+; clears the keyboard ring, decoder and modifier state
+driver_ps2_keyboard_reset:
+ mov qword [rel driver_ps2_keyboard_ring_head], STATIC_EMPTY
+ mov qword [rel driver_ps2_keyboard_ring_tail], STATIC_EMPTY
+ mov byte [rel driver_ps2_keyboard_prefix], STATIC_EMPTY
+ mov byte [rel driver_ps2_keyboard_pause], STATIC_EMPTY
+ mov byte [rel driver_ps2_keyboard_shift_left], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_shift_right], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_ctrl_left], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_ctrl_right], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_alt_left], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_alt_right], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_capslock], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_numlock], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_capslock_down], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_numlock_down], DRIVER_PS2_KEYBOARD_STATE_off
+ mov byte [rel driver_ps2_keyboard_modifiers], STATIC_EMPTY
  ret
 
 driver_ps2_keyboard:
  ; preserve the original registers
  push rax
 
- ; fetch the ASCII code of the key
- call driver_ps2_keyboard_pull
- jz .end ; no key
+.loop:
+ ; fetch the controller status
+ in al, DRIVER_PS2_PORT_COMMAND_OR_STATUS
 
- ; keep the ASCII code of the key in the buffer
- call driver_ps2_keyboard_save
+ ; keyboard byte available?
+ test al, DRIVER_PS2_STATUS_output
+ jz .end
+
+ ; leave second port bytes for the mouse handler
+ test al, DRIVER_PS2_STATUS_output_second
+ jnz .end
+
+ ; read and decode one keyboard byte
+ in al, DRIVER_PS2_PORT_DATA
+ call driver_ps2_keyboard_process_byte
+ jmp .loop
 
 .end:
  ; tell the LAPIC that the hardware interrupt has been handled
@@ -636,136 +756,354 @@ driver_ps2_keyboard:
  iretq
 
 ; input:
-;	ax - scancode of the key
-; output:
-;	CF flag - not recognised
-driver_ps2_keyboard_shift:
- ; left pressed
- cmp ax, DRIVER_PS2_KEYBOARD_PRESS_SHIFT_LEFT
- je .press_left
+; al - raw keyboard byte
+driver_ps2_keyboard_process_byte:
+ ; preserve the original registers
+ push rax
+ push rbx
+ push rcx
+ push rdx
+ push rsi
+ push rdi
 
- ; right pressed
- cmp ax, DRIVER_PS2_KEYBOARD_PRESS_SHIFT_RIGHT
- je .press_right
+ ; keep the raw byte for prefix handling
+ mov bl, al
+ mov al, byte [rel driver_ps2_keyboard_prefix]
+ cmp al, DRIVER_PS2_KEYBOARD_sequence_alternative
+ je .pause
+ cmp al, DRIVER_PS2_KEYBOARD_sequence
+ je .extended
 
- ; left released
- cmp ax, DRIVER_PS2_KEYBOARD_RELEASE_SHIFT_LEFT
- je .release_left
+ ; normal prefix
+ cmp bl, DRIVER_PS2_KEYBOARD_sequence
+ je .start_extended
+ cmp bl, DRIVER_PS2_KEYBOARD_sequence_alternative
+ je .start_pause
+ mov al, bl
+ xor ecx, ecx ; CL = 0, normal table
+ jmp .decode
 
- ; right released
- cmp ax, DRIVER_PS2_KEYBOARD_RELEASE_SHIFT_RIGHT
- je .release_right
+.start_extended:
+ mov byte [rel driver_ps2_keyboard_prefix], DRIVER_PS2_KEYBOARD_sequence
+ jmp .done
 
- ; caps lock pressed
- cmp ax, DRIVER_PS2_KEYBOARD_PRESS_CAPSLOCK
+.start_pause:
+ mov byte [rel driver_ps2_keyboard_prefix], DRIVER_PS2_KEYBOARD_sequence_alternative
+ mov byte [rel driver_ps2_keyboard_pause], 0x05
+ jmp .done
+
+.extended:
+ mov byte [rel driver_ps2_keyboard_prefix], STATIC_EMPTY
+ mov al, bl
+ mov cl, 0x01 ; CL = 1, extended table
+ jmp .decode
+
+.pause:
+ dec byte [rel driver_ps2_keyboard_pause]
+ jnz .done
+ mov byte [rel driver_ps2_keyboard_prefix], STATIC_EMPTY
+ jmp .done
+
+.decode:
+ ; release bit selects the event type
+ mov bh, KERNEL_IPC_KEYBOARD_EVENT_press
+ test al, STATIC_SCANCODE_RELEASE_mask
+ jz .make
+ mov bh, KERNEL_IPC_KEYBOARD_EVENT_release
+.make:
+ and al, 0x7F
+ mov ch, al ; CH = scan code
+
+ ; track modifiers and locks before building the event
+ test cl, cl
+ jnz .state_extended
+
+ cmp ch, 0x2A ; left Shift
+ je .left_shift
+ cmp ch, 0x36 ; right Shift
+ je .right_shift
+ cmp ch, 0x1D ; left Ctrl
+ je .left_ctrl
+ cmp ch, 0x38 ; left Alt
+ je .left_alt
+ cmp ch, 0x3A ; Caps Lock
  je .capslock
+ cmp ch, 0x45 ; Num Lock
+ je .numlock
+ jmp .state_done
 
- ; caps lock released?
- cmp ax, DRIVER_PS2_KEYBOARD_RELEASE_CAPSLOCK
- jne .end ; no
+.left_shift:
+ mov rdi, driver_ps2_keyboard_shift_left
+ call driver_ps2_keyboard_store_modifier
+ jmp .state_done
 
- ; release the semaphore
- mov byte [rel driver_ps2_keyboard_capslock_semaphore], STATIC_FALSE
+.right_shift:
+ mov rdi, driver_ps2_keyboard_shift_right
+ call driver_ps2_keyboard_store_modifier
+ jmp .state_done
 
-.end:
- ; return from the procedure
- ret
+.left_ctrl:
+ mov rdi, driver_ps2_keyboard_ctrl_left
+ call driver_ps2_keyboard_store_modifier
+ jmp .state_done
 
-.press_left:
- ; key held down?
- cmp byte [rel driver_ps2_keyboard_shift_left_semaphore], STATIC_TRUE
- je .end ; yes
-
- ; set the semaphore
- mov byte [rel driver_ps2_keyboard_shift_left_semaphore], STATIC_TRUE
-
- ; switch the table
- jmp .change
-
-.press_right:
- ; key held down?
- cmp byte [rel driver_ps2_keyboard_shift_right_semaphore], STATIC_TRUE
- je .end ; yes
-
- ; set the semaphore
- mov byte [rel driver_ps2_keyboard_shift_right_semaphore], STATIC_TRUE
-
- ; return from the procedure
- jmp .change
-
-.release_left:
- ; release the semaphore
- mov byte [rel driver_ps2_keyboard_shift_left_semaphore], STATIC_FALSE
-
- ; switch the table
- jmp .change
-
-.release_right:
- ; release the semaphore
- mov byte [rel driver_ps2_keyboard_shift_right_semaphore], STATIC_FALSE
-
- ; switch the table
- jmp .change
+.left_alt:
+ mov rdi, driver_ps2_keyboard_alt_left
+ call driver_ps2_keyboard_store_modifier
+ jmp .state_done
 
 .capslock:
- ; caps lock key held down?
- cmp byte [rel driver_ps2_keyboard_capslock_semaphore], STATIC_TRUE
- je .end ; yes
+ cmp bh, KERNEL_IPC_KEYBOARD_EVENT_release
+ je .capslock_release
+ cmp byte [rel driver_ps2_keyboard_capslock_down], DRIVER_PS2_KEYBOARD_STATE_on
+ je .state_done
+ mov byte [rel driver_ps2_keyboard_capslock_down], DRIVER_PS2_KEYBOARD_STATE_on
+ xor byte [rel driver_ps2_keyboard_capslock], DRIVER_PS2_KEYBOARD_STATE_on
+ jmp .state_done
+.capslock_release:
+ mov byte [rel driver_ps2_keyboard_capslock_down], DRIVER_PS2_KEYBOARD_STATE_off
+ jmp .state_done
 
- ; set the semaphore
- mov byte [rel driver_ps2_keyboard_capslock_semaphore], STATIC_TRUE
+.numlock:
+ cmp bh, KERNEL_IPC_KEYBOARD_EVENT_release
+ je .numlock_release
+ cmp byte [rel driver_ps2_keyboard_numlock_down], DRIVER_PS2_KEYBOARD_STATE_on
+ je .state_done
+ mov byte [rel driver_ps2_keyboard_numlock_down], DRIVER_PS2_KEYBOARD_STATE_on
+ xor byte [rel driver_ps2_keyboard_numlock], DRIVER_PS2_KEYBOARD_STATE_on
+ jmp .state_done
+.numlock_release:
+ mov byte [rel driver_ps2_keyboard_numlock_down], DRIVER_PS2_KEYBOARD_STATE_off
+ jmp .state_done
 
-.change:
- ; switch the key table
- call driver_ps2_keyboard_matrix_change
+.state_extended:
+ cmp ch, 0x2A ; PrintScreen fake left Shift
+ je .done
+ cmp ch, 0x36 ; PrintScreen fake right Shift
+ je .done
+ cmp ch, 0x1D ; right Ctrl
+ je .right_ctrl
+ cmp ch, 0x38 ; right Alt
+ je .right_alt
+ jmp .state_done
 
- ; return from the procedure
- ret
+.right_ctrl:
+ mov rdi, driver_ps2_keyboard_ctrl_right
+ call driver_ps2_keyboard_store_modifier
+ jmp .state_done
 
-driver_ps2_keyboard_save:
- ; keep the ASCII value of the key in the software buffer
- shl qword [rel driver_ps2_keyboard_cache], STATIC_MOVE_AX_TO_HIGH_shift
- mov word [rel driver_ps2_keyboard_cache], ax
+.right_alt:
+ mov rdi, driver_ps2_keyboard_alt_right
+ call driver_ps2_keyboard_store_modifier
+ jmp .state_done
 
- ; return from the procedure
- ret
+.state_done:
+ call driver_ps2_keyboard_update_modifiers
 
-driver_ps2_keyboard_matrix_change:
- ; preserve the original keys
- push rax
+ test cl, cl
+ jnz .extended_code
 
- ; insert the suggested table type
- mov rax, driver_ps2_keyboard_matrix_high
- xchg qword [rel driver_ps2_keyboard_matrix], rax
+ ; normal keypad digit cluster?
+ cmp ch, 0x47
+ jb .normal_code
+ cmp ch, 0x53
+ ja .normal_code
 
- ; switch successful?
- cmp rax, driver_ps2_keyboard_matrix_low
- je .end ; yes
+ ; effective Num Lock is Num Lock XOR Shift
+ mov al, byte [rel driver_ps2_keyboard_numlock]
+ mov dl, byte [rel driver_ps2_keyboard_shift_left]
+ or dl, byte [rel driver_ps2_keyboard_shift_right]
+ xor al, dl
+ movzx edx, ch
+ sub edx, 0x47
+ mov rsi, driver_ps2_keyboard_keypad_navigation
+ test al, al
+ jz .keypad_lookup
+ mov rsi, driver_ps2_keyboard_keypad_digits
+.keypad_lookup:
+ mov ax, word [rsi + rdx * STATIC_WORD_SIZE_byte]
+ jmp .emit
 
- ; no, correct it
- mov qword [rel driver_ps2_keyboard_matrix], driver_ps2_keyboard_matrix_low
+.normal_code:
+ movzx edx, ch
+ mov rsi, driver_ps2_keyboard_matrix_normal
+ mov ax, word [rsi + rdx * STATIC_WORD_SIZE_byte]
+ test ax, ax
+ jz .done
 
-.end:
- ; restore the original register
+ ; use the shifted table when Shift is held
+ mov dl, byte [rel driver_ps2_keyboard_shift_left]
+ or dl, byte [rel driver_ps2_keyboard_shift_right]
+ test dl, dl
+ jz .caps_check
+ mov rsi, driver_ps2_keyboard_matrix_normal_shift
+ movzx edx, ch
+ mov cx, word [rsi + rdx * STATIC_WORD_SIZE_byte]
+ test cx, cx
+ jz .caps_check
+ mov ax, cx
+
+.caps_check:
+ ; Caps Lock affects letters only
+ cmp byte [rel driver_ps2_keyboard_capslock], DRIVER_PS2_KEYBOARD_STATE_on
+ jne .emit
+ cmp ax, 0x0061 ; 'a'
+ jb .caps_upper
+ cmp ax, 0x007A ; 'z'
+ ja .emit
+ sub ax, 0x0020
+ jmp .emit
+
+.caps_upper:
+ cmp ax, 0x0041 ; 'A'
+ jb .emit
+ cmp ax, 0x005A ; 'Z'
+ ja .emit
+ add ax, 0x0020
+ jmp .emit
+
+.extended_code:
+ movzx edx, ch
+ mov rsi, driver_ps2_keyboard_matrix_extended
+ mov ax, word [rsi + rdx * STATIC_WORD_SIZE_byte]
+ test ax, ax
+ jz .done
+ jmp .emit
+
+.emit:
+ ; encode release by setting bit 7 of the low byte
+ cmp bh, KERNEL_IPC_KEYBOARD_EVENT_release
+ jne .release_done
+ or al, STATIC_SCANCODE_RELEASE_mask
+.release_done:
+ mov bl, byte [rel driver_ps2_keyboard_modifiers]
+ call driver_ps2_keyboard_push
+ jmp .done
+
+.done:
+ ; restore the original registers
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rbx
  pop rax
+ ret
 
- ; return from the procedure
+; input:
+; rdi - pointer to the modifier state byte
+; bh - event type
+driver_ps2_keyboard_store_modifier:
+ mov al, DRIVER_PS2_KEYBOARD_STATE_on
+ cmp bh, KERNEL_IPC_KEYBOARD_EVENT_release
+ jne .store
+ mov al, DRIVER_PS2_KEYBOARD_STATE_off
+.store:
+ mov byte [rdi], al
+ ret
+
+; refreshes the combined modifier mask from the held keys and locks
+driver_ps2_keyboard_update_modifiers:
+ push rax
+ push rdx
+ xor eax, eax
+ cmp byte [rel driver_ps2_keyboard_shift_left], DRIVER_PS2_KEYBOARD_STATE_on
+ je .shift
+ cmp byte [rel driver_ps2_keyboard_shift_right], DRIVER_PS2_KEYBOARD_STATE_on
+ jne .shift_done
+.shift:
+ or al, KERNEL_IPC_KEYBOARD_MODIFIER_shift
+.shift_done:
+ cmp byte [rel driver_ps2_keyboard_ctrl_left], DRIVER_PS2_KEYBOARD_STATE_on
+ je .ctrl
+ cmp byte [rel driver_ps2_keyboard_ctrl_right], DRIVER_PS2_KEYBOARD_STATE_on
+ jne .ctrl_done
+.ctrl:
+ or al, KERNEL_IPC_KEYBOARD_MODIFIER_ctrl
+.ctrl_done:
+ cmp byte [rel driver_ps2_keyboard_alt_left], DRIVER_PS2_KEYBOARD_STATE_on
+ je .alt
+ cmp byte [rel driver_ps2_keyboard_alt_right], DRIVER_PS2_KEYBOARD_STATE_on
+ jne .alt_done
+.alt:
+ or al, KERNEL_IPC_KEYBOARD_MODIFIER_alt
+.alt_done:
+ cmp byte [rel driver_ps2_keyboard_capslock], DRIVER_PS2_KEYBOARD_STATE_on
+ jne .capslock_done
+ or al, KERNEL_IPC_KEYBOARD_MODIFIER_capslock
+.capslock_done:
+ cmp byte [rel driver_ps2_keyboard_numlock], DRIVER_PS2_KEYBOARD_STATE_on
+ jne .numlock_done
+ or al, KERNEL_IPC_KEYBOARD_MODIFIER_numlock
+.numlock_done:
+ mov byte [rel driver_ps2_keyboard_modifiers], al
+ pop rdx
+ pop rax
+ ret
+
+; input:
+; ax - key code
+; bl - modifier mask
+; bh - event type
+driver_ps2_keyboard_push:
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ mov rsi, qword [rel driver_ps2_keyboard_ring_tail]
+ mov rcx, qword [rel driver_ps2_keyboard_ring_head]
+ mov rdx, rsi
+ sub rdx, rcx
+ cmp rdx, DRIVER_PS2_KEYBOARD_RING_SIZE
+ jae .full ; drop the newest event when the ring is full
+ mov rdx, rsi
+ and edx, DRIVER_PS2_KEYBOARD_RING_MASK
+ imul rdx, rdx, DRIVER_PS2_KEYBOARD_EVENT.SIZE
+ mov rdi, driver_ps2_keyboard_ring
+ add rdx, rdi
+ mov word [rdx + DRIVER_PS2_KEYBOARD_EVENT.code], ax
+ mov byte [rdx + DRIVER_PS2_KEYBOARD_EVENT.modifiers], bl
+ mov byte [rdx + DRIVER_PS2_KEYBOARD_EVENT.event], bh
+ mov dword [rdx + DRIVER_PS2_KEYBOARD_EVENT.reserved], STATIC_EMPTY
+ lock inc qword [rel driver_ps2_keyboard_ring_tail]
+.full:
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
  ret
 
 ; output:
-;	ZF flag - set if there is no key
-;	ax - ASCII code of the key or its sequence
+; ZF flag - set if there is no key
+; ax - key code
+; bl - modifier mask
+; bh - event type
 driver_ps2_keyboard_read:
- ; fetch the ASCII code and remove it from the buffer
- mov ax, word [rel driver_ps2_keyboard_cache + STATIC_DWORD_SIZE_byte + STATIC_WORD_SIZE_byte]
- shl qword [rel driver_ps2_keyboard_cache], STATIC_MOVE_AX_TO_HIGH_shift
-
- ; key code fetched?
- test ax, ax
-
- ; return from the procedure
+ push rdx
+ push rsi
+ mov rsi, qword [rel driver_ps2_keyboard_ring_head]
+ cmp rsi, qword [rel driver_ps2_keyboard_ring_tail]
+ je .empty
+ pushfq
+ mov rdx, rsi
+ and edx, DRIVER_PS2_KEYBOARD_RING_MASK
+ imul rdx, rdx, DRIVER_PS2_KEYBOARD_EVENT.SIZE
+ mov rax, driver_ps2_keyboard_ring
+ add rax, rdx
+ mov bl, byte [rax + DRIVER_PS2_KEYBOARD_EVENT.modifiers]
+ mov bh, byte [rax + DRIVER_PS2_KEYBOARD_EVENT.event]
+ mov ax, word [rax + DRIVER_PS2_KEYBOARD_EVENT.code]
+ lock inc qword [rel driver_ps2_keyboard_ring_head]
+ popfq
+ pop rsi
+ pop rdx
  ret
-
+.empty:
+ xor eax, eax
+ xor ebx, ebx
+ pop rsi
+ pop rdx
+ ret
 driver_ps2_check_dummy_answer_or_dump:
  ; preserve the original registers
  push rax
@@ -773,8 +1111,8 @@ driver_ps2_check_dummy_answer_or_dump:
 .again:
  ; fetch the controller status
  in al, DRIVER_PS2_PORT_COMMAND_OR_STATUS
- bt ax, 1 ; check whether the first bit equals zero
- jnc .nothing
+ test al, DRIVER_PS2_STATUS_output
+ jz .nothing
 
  ; fetch the unknown response from the controller buffer
  in al, DRIVER_PS2_PORT_DATA

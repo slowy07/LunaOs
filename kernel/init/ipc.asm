@@ -3,6 +3,7 @@ kernel_init_ipc:
  ; prepare room for the message list
  mov ecx, KERNEL_IPC_SIZE_page_default
  call kernel_memory_alloc
+ jc kernel_panic_memory
 
  ; clear the list
  call kernel_page_drain_few

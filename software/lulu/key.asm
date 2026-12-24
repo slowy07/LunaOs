@@ -804,13 +804,11 @@ lulu_key:
 
 
 .ctrl:
- ; raise the flag
- mov byte [lulu_key_ctrl_semaphore], STATIC_TRUE
+ ; handled through the modifier mask
  jmp .end ; key handled
 
 .ctrl_release:
- ; clear the flag
- mov byte [lulu_key_ctrl_semaphore], STATIC_FALSE
+ ; handled through the modifier mask
  jmp .end ; key handled
 
 .insert:

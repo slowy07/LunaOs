@@ -24,7 +24,7 @@ kernel_memory_secure:
 .loop:
  ; block access to the first page of the "set"
  inc rax
- btr qword [rsi], rax
+ lock btr qword [rsi], rax
 
  ; block the remaining pages?
  dec rcx
@@ -79,6 +79,9 @@ kernel_memory_alloc:
  push rax
  push rcx
 
+ ; block the access to the binary memory map
+ macro_lock kernel_memory_lock_semaphore, 0
+
  ; reset the bit number of the first page of the searched area
  mov rax, STATIC_MAX_unsigned
 
@@ -115,7 +118,7 @@ kernel_memory_alloc:
  inc rdx
 
  ;	the full size of the area has been found
- cmp rdx, qword [rsp]
+ cmp rdx, qword [rsp + STATIC_QWORD_SIZE_byte]
  je .found ;	yes
 
  ;	end of the binary memory map?
@@ -131,13 +134,14 @@ kernel_memory_alloc:
 
 .error:
  ;	return the error code
- mov qword [rsp + STATIC_QWORD_SIZE_byte], KERNEL_ERROR_memory_low
+ mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x02], KERNEL_ERROR_memory_low
+
+ ;	release the access to the binary memory map
+ macro_unlock kernel_memory_lock_semaphore, 0
 
  ;	flag, error
  stc
-
- ;	end of the procedure
- jmp .end
+ jmp .restore
 
 .found:
  ;	set the page number of the first page of the area to block
@@ -145,7 +149,7 @@ kernel_memory_alloc:
 
 .lock:
  ;	release the following pages belonging to the found area
- btr qword [rsi], rax
+ lock btr qword [rsi], rax
 
  ;	use a reserved page?
  test rbp, rbp
@@ -153,14 +157,14 @@ kernel_memory_alloc:
 
  ;	the number of the reserved pages decreased
  dec rbp
- dec dword [rel kernel_page_reserved_count]
+ lock dec qword [rel kernel_page_reserved_count]
 
  ; a reserved page was used
  jmp .reserved
 
 .next:
  ; the number of the available pages decreased
- dec qword [rel kernel_page_free_count]
+ lock dec qword [rel kernel_page_free_count]
 
 .reserved:
  ;	next page
@@ -177,10 +181,12 @@ kernel_memory_alloc:
  ;	correct it by the start address of the area described by the binary memory map
  add rdi, KERNEL_BASE_address
 
-.end:
  ;	release the access to the binary memory map
- mov byte [rel kernel_memory_lock_semaphore], STATIC_FALSE
+ macro_unlock kernel_memory_lock_semaphore, 0
+ clc
+ jmp .restore
 
+.restore:
  ; restore the original registers
  pop rcx
  pop rax
@@ -193,15 +199,6 @@ kernel_memory_alloc:
 
  macro_debug "kernel_memory_alloc"
 
-kernel_memory_lock:
- ;	block the access to the binary memory map
- macro_lock kernel_memory_lock_semaphore, 0
-
- ; return from the procedure
- ret
-
- macro_debug "kernel_memory_lock"
-
 ; input:
 ;	rdi - address of the page to release
 kernel_memory_release_page:
@@ -211,6 +208,9 @@ kernel_memory_release_page:
  push rdx
  push rsi
  push rdi
+
+ ; block the access to the binary memory map
+ macro_lock kernel_memory_lock_semaphore, 0
 
  ;	fetch the address of the beginning of the binary memory map
  mov rsi, qword [rel kernel_memory_map_address]
@@ -230,20 +230,14 @@ kernel_memory_release_page:
  add rsi, rax
 
  ; set the bit of the page being released
- bts qword [rsi], rdx
+ lock bts qword [rsi], rdx
 
  ;	we increase the number of the available pages by one
- inc qword [rel kernel_page_free_count]
+ lock inc qword [rel kernel_page_free_count]
 
- ;	task queue active?
- cmp qword [rel kernel_task_active_list], STATIC_EMPTY
- je .end ;	no
+ ; release the access to the binary memory map
+ macro_unlock kernel_memory_lock_semaphore, 0
 
- ;	task queues of the logical processors filled up?
- call kernel_task_active
- jz .end ;	no, the kernel initialisation is still running
-
-.end:
  ; restore the original registers and flags
  pop rdi
  pop rsi
@@ -292,6 +286,7 @@ kernel_memory_release:
 ;	CF flag, if the page tables end unexpectedly
 kernel_memory_release_task:
  ; preserve the original registers
+ push rax
  push rcx
  push rdi
  push r8
@@ -303,177 +298,104 @@ kernel_memory_release_task:
  push r14
  push r15
 
- ;	prepare the working environment
- call kernel_page_convert
+ ; walk the area one page at a time; missing tables are simply skipped
+ mov r15, r11 ; PML4 table
+ mov r14, rax ; current address
+ mov r13, rcx ; pages left
 
-.pml1:
- ;	end of the processing?
- test rcx, rcx
- jz .end ;	yes
+.page:
+ ; done?
+ test r13, r13
+ jz .done
 
- ;	no page registered?
- cmp qword [r8], STATIC_EMPTY
- je .pml1_omit ;	yes, skip
+ ; PML4 record
+ mov rax, r14
+ shr rax, 39
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rax, r15
+ mov r9, rax
+ cmp qword [r9], STATIC_EMPTY
+ je .next
 
- ;	fetch the physical address of the page
- mov rdi, qword [r8]
+ ; PML3 record
+ mov r10, qword [r9]
+ and r10w, STATIC_PAGE_mask
+ mov rax, r14
+ shr rax, 30
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add r10, rax
+ cmp qword [r10], STATIC_EMPTY
+ je .next
 
- ;	the page marked as virtual?
+ ; PML2 record
+ mov r11, qword [r10]
+ and r11w, STATIC_PAGE_mask
+ mov rax, r14
+ shr rax, 21
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add r11, rax
+ cmp qword [r11], STATIC_EMPTY
+ je .next
+
+ ; PML1 record
+ mov r12, qword [r11]
+ and r12w, STATIC_PAGE_mask
+ mov rax, r14
+ shr rax, 12
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add r12, rax
+ mov rdi, qword [r12]
+ test rdi, rdi
+ jz .next
+
+ ; virtual pages are shared with the kernel and are not freed
  test di, KERNEL_PAGE_FLAG_virtual
- jnz .virtual ;	yes, ignore
-
- ; release the page
+ jnz .clear_leaf
  and di, STATIC_PAGE_mask
  call kernel_memory_release_page
 
-.virtual:
- ; release the entry in the PML1 table
- mov qword [r8], STATIC_EMPTY
+.clear_leaf:
+ ; release the PML1 record
+ mov qword [r12], STATIC_EMPTY
 
- ;	if the draining of the area has finished
- dec rcx
- jz .pml2_entry ; release the empty page tables
-
-.pml1_omit:
- ;	next entry of the PML1 table of tables
- add r8, STATIC_QWORD_SIZE_byte
- inc r12
-
- ;	end of the PML1 table
- cmp r12, KERNEL_PAGE_RECORDS_amount
- jne .pml1 ;	no
-
-.pml2_entry:
- ;	is the current PML1 table empty?
- mov rdi, qword [r9]
- and di, STATIC_PAGE_mask
- call kernel_page_empty
- jnz .pml2 ;	no
-
- ; release the area of the table
- call kernel_memory_release_page
-
- ; the page table was released
- dec qword [rel kernel_page_paged_count]
-
- ;	remove the record from the PML2 table
- mov qword [r9], STATIC_EMPTY
-
-.pml2:
- ;	next entry in the PML2 table
- add r9, STATIC_QWORD_SIZE_byte
- inc r13
-
- ;	end of the PML2 table?
- cmp r13, KERNEL_PAGE_RECORDS_amount
- je .pml3_entry ;	yes
-
-.pml2_record:
- ;	fetch the address of the PML1 table
- mov r8, qword [r9]
-
- ;	no PML1 table
- test r8, r8
- jz .pml2 ;	yes, next record
-
- ;	remove the flags
- xor r8b, r8b
-
- ;	clear the number of the processed entries
- xor r12, r12
-
- ;	continue
- jmp .pml1
-
-.pml3_entry:
- ;	is the current PML2 table empty?
- mov rdi, qword [r10]
- and di, STATIC_PAGE_mask
- call kernel_page_empty
- jnz .pml3 ;	no
-
- ; release the area of the table
- call kernel_memory_release_page
-
- ; the page table was released
- dec qword [rel kernel_page_paged_count]
-
- ;	remove the record from the PML3 table
- mov qword [r10], STATIC_EMPTY
-
-.pml3:
- ;	next entry in the PML3 table
- add r10, STATIC_QWORD_SIZE_byte
- inc r14
-
- ;	end of the PML3 table?
- cmp r14, KERNEL_PAGE_RECORDS_amount
- je .pml4_entry ;	yes
-
-.pml3_record:
- ;	fetch the address of the PML2 table
- mov r9, qword [r10]
-
- ;	no PML2 table?
- test r9, r9
- jz .pml3 ;	yes, next record
-
- ;	remove the flags
- xor r9b, r9b
-
- ;	clear the number of the processed entries
- xor r13, r13
-
- ;	continue
- jmp .pml2_record
-
-.pml4_entry:
- ;	is the current PML3 table empty?
+ ; release the empty PML1 table
  mov rdi, qword [r11]
  and di, STATIC_PAGE_mask
  call kernel_page_empty
- jnz .pml4 ;	no
-
- ; release the area of the table
+ jnz .next
  call kernel_memory_release_page
-
- ; the page table was released
- dec qword [rel kernel_page_paged_count]
-
- ;	remove the record from the PML4 table
+ lock dec qword [rel kernel_page_paged_count]
  mov qword [r11], STATIC_EMPTY
 
-.pml4:
- ;	next entry in the PML4 table
- add r11, STATIC_QWORD_SIZE_byte
- inc r15
+ ; release the empty PML2 table
+ mov rdi, qword [r10]
+ and di, STATIC_PAGE_mask
+ call kernel_page_empty
+ jnz .next
+ call kernel_memory_release_page
+ lock dec qword [rel kernel_page_paged_count]
+ mov qword [r10], STATIC_EMPTY
 
- ;	end of the PML4 table?
- cmp r15, KERNEL_PAGE_RECORDS_amount
- je .pml5 ;	yes... and how?
+ ; release the empty PML3 table
+ mov rdi, qword [r9]
+ and di, STATIC_PAGE_mask
+ call kernel_page_empty
+ jnz .next
+ call kernel_memory_release_page
+ lock dec qword [rel kernel_page_paged_count]
+ mov qword [r9], STATIC_EMPTY
 
- ;	fetch the address of the PML3 table
- mov r10, qword [r11]
+.next:
+ add r14, STATIC_PAGE_SIZE_byte
+ dec r13
+ jnz .page
 
- ;	no PML3 table?
- test r10, r10
- jz .pml4 ;	yes, next record
-
- ;	remove the flags
- xor r10b, r10b
-
- ;	clear the number of the processed entries
- xor r14, r14
-
- ;	continue
- jmp .pml3_record
-
-.pml5:
- ;	flag, error
- stc
-
-.end:
- ; restore the original registers
+.done:
+ clc
  pop r15
  pop r14
  pop r13
@@ -484,8 +406,7 @@ kernel_memory_release_task:
  pop r8
  pop rdi
  pop rcx
-
- ; return from the procedure
+ pop rax
  ret
 
  macro_debug "kernel_memory_release_task"
@@ -582,6 +503,9 @@ kernel_memory_alloc_task_secure:
  push rax
  push rcx
 
+ ; block the access to the binary memory map
+ macro_lock kernel_memory_lock_semaphore, 0
+
  ;	bit number of the first page of the free area
  mov rax, STATIC_MAX_unsigned
 
@@ -589,8 +513,8 @@ kernel_memory_alloc_task_secure:
  call kernel_task_active
 
  ;	the calling process is a service?
- test word [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
- jnz .end ;	ignore the call
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ jnz .success ;	ignore the call
 
  ;	fetch the pointer and the number of pages in the binary memory map of the process
  mov rcx, qword [rdi + KERNEL_TASK_STRUCTURE.map_size]
@@ -623,7 +547,7 @@ kernel_memory_alloc_task_secure:
  inc rdx
 
  ;	the full size of the area has been found
- cmp rdx, qword [rsp]
+ cmp rdx, qword [rsp + STATIC_QWORD_SIZE_byte]
  je .found ;	yes
 
  ;	end of the binary memory map?
@@ -639,13 +563,8 @@ kernel_memory_alloc_task_secure:
 
 .error:
  ;	return the error code
- mov qword [rsp + STATIC_QWORD_SIZE_byte], KERNEL_ERROR_memory_low
-
- ;	flag, error
- stc
-
- ;	end of the procedure
- jmp .end
+ mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x02], KERNEL_ERROR_memory_low
+ jmp .unlock_error
 
 .found:
  ;	set the page number of the first page of the area to block
@@ -653,7 +572,7 @@ kernel_memory_alloc_task_secure:
 
 .lock:
  ;	release the following pages belonging to the found area
- btr qword [rsi], rax
+ lock btr qword [rsi], rax
 
  ;	next page
  inc rax
@@ -670,9 +589,20 @@ kernel_memory_alloc_task_secure:
  add rbx, rax
 
  ;	return the address to the process
- mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x02], rbx
+ mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x03], rbx
 
-.end:
+.success:
+ ; release the access to the binary memory map
+ macro_unlock kernel_memory_lock_semaphore, 0
+ clc
+ jmp .restore
+
+.unlock_error:
+ ; release the access to the binary memory map
+ macro_unlock kernel_memory_lock_semaphore, 0
+ stc
+
+.restore:
  ; restore the original registers
  pop rcx
  pop rax
@@ -697,6 +627,9 @@ kernel_memory_release_task_secured:
  push rdi
  push rcx
 
+ ; block the access to the binary memory map
+ macro_lock kernel_memory_lock_semaphore, 0
+
  ;	fetch the pointer to the properties of the process
  call kernel_task_active
 
@@ -705,7 +638,7 @@ kernel_memory_release_task_secured:
 
  ;	convert the page address into a bit number
  mov rax, -SOFTWARE_BASE_address
- add rax, qword [rsp + STATIC_QWORD_SIZE_byte]
+ add rax, qword [rsp + STATIC_QWORD_SIZE_byte * 0x02]
  shr rax, STATIC_PAGE_SIZE_shift
 
  ;	compute the offset relative to the beginning of the binary memory map
@@ -718,11 +651,11 @@ kernel_memory_release_task_secured:
  add rsi, rax
 
  ;	release all the pages belonging to the area
- mov rcx, qword [rsp]
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte]
 
 .loop:
  ; set the bit of the page being released
- bts qword [rsi], rdx
+ lock bts qword [rsi], rdx
 
  ;	next page of the area
  inc rdx
@@ -730,6 +663,9 @@ kernel_memory_release_task_secured:
  ;	end of the area?
  dec rcx
  jnz .loop ;	no
+
+ ; release the access to the binary memory map
+ macro_unlock kernel_memory_lock_semaphore, 0
 
  ; restore the original registers and flags
  pop rcx

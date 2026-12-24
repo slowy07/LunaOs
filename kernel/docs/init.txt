@@ -46,8 +46,9 @@ kernel_init runs these steps in order:
  13. vfs      - build the root, /bin /etc /dev /var, and preload 13 files
  14. storage  - find the IDE controller, enumerate drives, add /dev/hd* knots
  15. network  - detect i82540EM and allocate port/stack tables when present
- 16. task     - build the task queue and active CPU list, add the kernel task,
-               and mount kernel_task on the APIC timer vector
+ 16. task     - build the task queue, active CPU list, and per-CPU idle
+               owner list, add the kernel task, and mount kernel_task on
+               the APIC timer vector
  17. services - start gc, wm, gui, tx, network, and http as kernel tasks
 
 The storage and network steps are optional. If no matching PCI device

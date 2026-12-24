@@ -17,7 +17,11 @@ tetris:
  ; check the incoming events (keyboard: CF clear, key in dx;
  ; mouse actions incl. the close button are handled inside the macro)
  mov rsi, tetris_window
+ push r8
+ push r9
  macro_library LIBRARY_STRUCTURE_ENTRY.bosu_event
+ pop r9
+ pop r8
  jc .timer ; no key
 
  ; apply the key

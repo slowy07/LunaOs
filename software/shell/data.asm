@@ -52,6 +52,31 @@ shell_exec_path_end:
 shell_cache:
  times SHELL_CACHE_SIZE_byte db STATIC_EMPTY
 
+align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
+shell_editor_length dq STATIC_EMPTY
+shell_editor_cursor dq STATIC_EMPTY
+shell_editor_rendered dq STATIC_EMPTY
+
+shell_string_editor_left db STATIC_SEQUENCE_CURSOR_LEFT
+shell_string_editor_left_end:
+shell_string_editor_right db STATIC_SEQUENCE_CURSOR_RIGHT
+shell_string_editor_right_end:
+shell_string_editor_ctrl_c db "^C", STATIC_SCANCODE_NEW_LINE
+shell_string_editor_ctrl_c_end:
+shell_string_editor_spaces times SHELL_CACHE_SIZE_byte db STATIC_SCANCODE_SPACE
+
+align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
+shell_history_lines:
+ times SHELL_HISTORY_ENTRIES * SHELL_HISTORY_LINE_SIZE db STATIC_EMPTY
+shell_history_lengths:
+ times SHELL_HISTORY_ENTRIES dq STATIC_EMPTY
+shell_history_count dq STATIC_EMPTY
+shell_history_next dq STATIC_EMPTY
+shell_history_position dq STATIC_EMPTY
+shell_history_draft:
+ times SHELL_HISTORY_LINE_SIZE db STATIC_EMPTY
+shell_history_draft_length dq STATIC_EMPTY
+
 shell_command_kill db "kill"
 shell_command_kill_end:
 shell_command_help db "help"

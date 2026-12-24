@@ -49,7 +49,7 @@ driver_rtc:
  push rax
 
  ; increment the tick counter
- inc qword [rel driver_rtc_microtime]
+ lock inc qword [rel driver_rtc_microtime]
 
  ; fetch the contents of register C
  in al, DRIVER_RTC_PORT_data

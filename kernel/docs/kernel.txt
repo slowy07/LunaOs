@@ -50,9 +50,12 @@ kernel_init_smp_semaphore stays STATIC_TRUE.
 AFTER INIT
 The .clean label sits on a page boundary. init frees every page from
 KERNEL_BASE_address up to .clean with kernel_memory_release. The
-kernel label then runs kernel_task_active, clears the kernel task's
-active flag, and waits in jmp $. The scheduler keeps handling IPIs and
-timer interrupts, so the other tasks continue running.
+kernel label then clears the kernel task's active flag with lock btr and
+waits in jmp $. The scheduler keeps handling IPIs and timer interrupts,
+so the other tasks continue running. When no task is runnable, the
+scheduler parks on an idle stack owned through kernel_task_idle_list,
+re-arms the timer, sends EOI, and uses sti; hlt; cli until the next
+wakeup or interrupt.
 
 MEMORY LAYOUT
 0x0000000000100000  KERNEL_BASE_address

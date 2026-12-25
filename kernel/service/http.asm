@@ -12,6 +12,9 @@ service_http_ipc_message:
  times KERNEL_IPC_STRUCTURE.SIZE db STATIC_EMPTY
 
 service_http:
+ ; no reserved pages for the service
+ xor ebp, ebp
+
  ; register port 80
  mov cx, 80
  call service_network_tcp_port_assign
@@ -23,15 +26,34 @@ service_http:
  call kernel_ipc_receive
  jc .loop ; none, check once again
 
- ; fetch the connection identifier
- mov rbx, qword [rdi + KERNEL_IPC_STRUCTURE.other]
+ ; only a copied payload can be released after handling
+ cmp byte [rdi + KERNEL_IPC_STRUCTURE_flag_owned], KERNEL_IPC_FLAG_set
+ jne .loop
 
- ; preserve the packet space handed over by the network service
- push qword [rdi + KERNEL_IPC_STRUCTURE.pointer]
+ ; fetch the payload page and its size
+ mov rax, qword [rdi + KERNEL_IPC_STRUCTURE.size]
+ mov rsi, qword [rdi + KERNEL_IPC_STRUCTURE.pointer]
+
+ ; the payload must hold the connection identifier
+ test rsi, rsi
+ jz .loop ; nothing to release
+ cmp rax, STATIC_QWORD_SIZE_byte
+ jb .release
+ cmp rax, STATIC_PAGE_SIZE_byte
+ ja .release
+
+ ; preserve the payload page handed over by the network service
+ push rsi
+
+ ; fetch the connection identifier
+ mov rbx, qword [rsi]
 
  ; a query for the service root?
+ sub rax, STATIC_QWORD_SIZE_byte
+ cmp rax, service_http_get_root_end - service_http_get_root
+ jb .no ; too short
+ add rsi, STATIC_QWORD_SIZE_byte
  mov ecx, service_http_get_root_end - service_http_get_root
- mov rsi, qword [rdi + KERNEL_IPC_STRUCTURE.pointer]
  mov rdi, service_http_get_root
  macro_library LIBRARY_STRUCTURE_ENTRY.string_compare
  jc .no ; no
@@ -60,6 +82,12 @@ service_http:
  call kernel_memory_release_page
 
  ; serve the next query
+ jmp .loop
+
+.release:
+ ; release the invalid payload space
+ mov rdi, rsi
+ call kernel_memory_release_page
  jmp .loop
 
 service_http_get_root db "GET / "

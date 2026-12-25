@@ -59,8 +59,10 @@ kernel_gui_ipc_wm:
  jne .end ; no
 
  ; correct the position of the "menu" window
+ macro_lock kernel_wm_object_semaphore, 0
  mov rbx, qword [rel kernel_gui_window_menu + LIBRARY_BOSU_STRUCTURE_WINDOW.SIZE + LIBRARY_BOSU_STRUCTURE_WINDOW_EXTRA.id]
  call kernel_wm_object_by_id
+ jc .menu_missing
 
  ; does the cursor pointer position allow displaying the "menu" window?
  mov ax, r8w
@@ -93,6 +95,11 @@ kernel_gui_ipc_wm:
 
  ; remember
  or word [rel kernel_gui_window_menu + LIBRARY_BOSU_STRUCTURE_WINDOW.SIZE + LIBRARY_BOSU_STRUCTURE_WINDOW_EXTRA.flags], LIBRARY_BOSU_WINDOW_FLAG_visible | LIBRARY_BOSU_WINDOW_FLAG_flush
+ macro_unlock kernel_wm_object_semaphore, 0
+ jmp .end
+
+.menu_missing:
+ macro_unlock kernel_wm_object_semaphore, 0
 
 .end:
  ; return from the procedure

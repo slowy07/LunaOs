@@ -284,6 +284,7 @@ kernel_exec:
  ; size of the area taken by the process in pages
  shr r12, STATIC_DIVIDE_BY_PAGE_shift
  inc r12 ; area of the binary memory map of the process in pages
+ mov word [rdi + KERNEL_TASK_STRUCTURE.software_reserved], r12w
  add r12, SOFTWARE_STACK_limit ; together with the user stack area
  add r12, KERNEL_STACK_SIZE_byte >> STATIC_DIVIDE_BY_PAGE_shift ; and the context stack area
  mov qword [rdi + KERNEL_TASK_STRUCTURE.memory], r12

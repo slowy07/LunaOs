@@ -23,9 +23,17 @@ service_network:
  call kernel_ipc_receive
  jc .loop ; none, check once again
 
+ ; only a copied payload is a valid incoming packet
+ cmp byte [rdi + KERNEL_IPC_STRUCTURE_flag_owned], KERNEL_IPC_FLAG_set
+ jne .loop
+
  ; fetch the size and the pointer to the space
  mov rcx, qword [rdi + KERNEL_IPC_STRUCTURE.size]
  mov rsi, qword [rdi + KERNEL_IPC_STRUCTURE.pointer]
+ test rcx, rcx
+ jz .loop
+ test rsi, rsi
+ jz .loop
 
  ; the ARP protocol?
  cmp word [rsi + SERVICE_NETWORK_STRUCTURE_FRAME_ETHERNET.type], SERVICE_NETWORK_FRAME_ETHERNET_TYPE_arp
@@ -39,11 +47,9 @@ service_network:
  xchg bx,bx
 
 .end:
- ; has the packet space been handed over to another process?
- test rsi, rsi
- jz .loop ; yes
-
  ; release the packet data space
+ test rsi, rsi
+ jz .loop
  mov rdi, rsi
  call kernel_memory_release_page
 
@@ -81,6 +87,7 @@ service_network_transfer:
  push rbx
  push rcx
  push rsi
+ push rdi
 
  ; is the data sending service via the network interface ready?
  mov rbx, qword [rel service_tx_pid]
@@ -91,14 +98,25 @@ service_network_transfer:
  mov rcx, rax
  mov rsi, rdi
  call kernel_ipc_insert
- jnc .end ; the message was sent
+ jc .error ; the message was rejected
+
+ ; the message payload was copied, release the local packet page
+ mov rdi, qword [rsp]
+ call kernel_memory_release_page
+ clc
+ jmp .end
 
 .error:
+ ; release the local packet page
+ mov rdi, qword [rsp]
+ call kernel_memory_release_page
+
  ; the flag, error
  stc
 
 .end:
  ; restore the original registers
+ pop rdi
  pop rsi
  pop rcx
  pop rbx

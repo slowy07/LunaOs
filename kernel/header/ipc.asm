@@ -32,6 +32,10 @@ KERNEL_IPC_KEYBOARD_EVENT_release equ 1
 .SIZE:
  endstruc
 
+KERNEL_IPC_STRUCTURE_sequence equ KERNEL_IPC_STRUCTURE.reserved
+KERNEL_IPC_STRUCTURE_flag_owned equ KERNEL_IPC_STRUCTURE.reserved + 4
+KERNEL_IPC_STRUCTURE_flag_occupied equ KERNEL_IPC_STRUCTURE.reserved + 5
+
  struc KERNEL_IPC_STRUCTURE_DATA_MOUSE
 .x resb 2
 .y resb 2

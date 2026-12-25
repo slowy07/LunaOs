@@ -13,9 +13,12 @@ kernel_wm_event:
  ; check the state of the keyboard buffer
  call kernel_wm_keyboard
 
- ; fetch the positions of the mouse pointer
- mov r8w, word [rel driver_ps2_mouse_x]
- mov r9w, word [rel driver_ps2_mouse_y]
+ ; fetch a coherent mouse snapshot
+ mov r11, qword [rel driver_ps2_mouse_snapshot]
+ mov r8w, r11w
+ shr r11, STATIC_MOVE_HIGH_TO_AX_shift
+ mov r9w, r11w
+ shr r11, STATIC_MOVE_HIGH_TO_AX_shift
 
  ; delta of the X axis
  mov r14w, r8w
@@ -26,7 +29,7 @@ kernel_wm_event:
  sub r15w, word [rel kernel_wm_object_cursor + KERNEL_WM_STRUCTURE_OBJECT.field + KERNEL_WM_STRUCTURE_FIELD.y]
 
  ; has the left mouse button been pressed?
- bt word [rel driver_ps2_mouse_state], DRIVER_PS2_DEVICE_MOUSE_PACKET_LMB_bit
+ bt r11w, DRIVER_PS2_DEVICE_MOUSE_PACKET_LMB_bit
  jnc .no_mouse_button_left_action ; no
 
  ; was the left mouse button already pressed?
@@ -73,7 +76,7 @@ kernel_wm_event:
 
 .no_mouse_button_left_action:
  ; has the left mouse button been released?
- bt word [rel driver_ps2_mouse_state], DRIVER_PS2_DEVICE_MOUSE_PACKET_LMB_bit
+ bt r11w, DRIVER_PS2_DEVICE_MOUSE_PACKET_LMB_bit
  jc .no_mouse_button_left_release ; no
 
 .no_mouse_button_left_action_release:
@@ -84,7 +87,7 @@ kernel_wm_event:
 
 .no_mouse_button_left_release:
  ; has the right mouse button been pressed?
- bt word [rel driver_ps2_mouse_state], DRIVER_PS2_DEVICE_MOUSE_PACKET_RMB_bit
+ bt r11w, DRIVER_PS2_DEVICE_MOUSE_PACKET_RMB_bit
  jnc .no_mouse_button_right_action ; no
 
  ; was the right mouse button already pressed?
@@ -107,7 +110,7 @@ kernel_wm_event:
 
 .no_mouse_button_right_action:
  ; has the right mouse button been released?
- bt word [rel driver_ps2_mouse_state], DRIVER_PS2_DEVICE_MOUSE_PACKET_RMB_bit
+ bt r11w, DRIVER_PS2_DEVICE_MOUSE_PACKET_RMB_bit
  jc .no_mouse_button_right_release ; no
 
  ; remove this state

@@ -84,13 +84,27 @@ kernel_init:
 
 .wait:
  ; fetch the number of running logical processors
- mov al, byte [rel kernel_init_ap_count]
- inc al ; the BSP processor is not counted as logical
+ mov ax, word [rel kernel_init_ap_count]
+ inc ax ; the BSP processor is not counted as logical
 
  ; have all logical processors been initialised?
- cmp al, byte [rel kernel_apic_count]
+ cmp ax, word [rel kernel_apic_count]
  jne .wait ; no, wait
 
+ ; release the temporary stacks of the logical processors
+ mov rsi, kernel_init_ap_stack_table
+ xor ecx, ecx
+.release_ap_stacks:
+ cmp ecx, 0x0100
+ jae .ap_stacks_released
+ mov rdi, qword [rsi + rcx * STATIC_QWORD_SIZE_byte]
+ test rdi, rdi
+ jz .next_ap_stack
+ call kernel_memory_release_page
+.next_ap_stack:
+ inc ecx
+ jmp .release_ap_stacks
+.ap_stacks_released:
 
  ; INITIALISATION COMPLETE
 

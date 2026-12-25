@@ -518,9 +518,6 @@ kernel_vfs_knot_prepare:
  push rcx
  push rdi
 
- ; block the access to the file system
- macro_lock kernel_vfs_semaphore, 0
-
  ; set the pointer to the first data block of the directory
  mov rdi, qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.data]
 
@@ -566,20 +563,17 @@ kernel_vfs_knot_prepare:
  mov word [rdi + KERNEL_VFS_STRUCTURE_KNOT.flags], KERNEL_VFS_FILE_FLAGS_reserved
 
  ; increase the counter of the spools in the current directory
- mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte]
+ mov rcx, qword [rsp]
  inc qword [rcx + KERNEL_VFS_STRUCTURE_KNOT.size]
 
  ; return the pointer to the spool
- mov qword [rsp + STATIC_QWORD_SIZE_byte], rdi
+ mov qword [rsp], rdi
 
  ; success
- macro_unlock kernel_vfs_semaphore, 0
  clc
  jmp .end
 
 .error:
- ; release the access to the file system
- macro_unlock kernel_vfs_semaphore, 0
  stc
 
 .end:
@@ -1317,20 +1311,11 @@ kernel_vfs_file_remove:
  jmp .end
 
 .found:
- macro_lock kernel_vfs_semaphore, 0
-
- mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 4]
- mov dl, byte [rsp + STATIC_QWORD_SIZE_byte]
+ mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 3]
+ mov dl, byte [rsp]
  call kernel_vfs_knot_remove
- jc .unlock_error
-
- macro_unlock kernel_vfs_semaphore, 0
+ jc .end
  clc
- jmp .end
-
-.unlock_error:
- macro_unlock kernel_vfs_semaphore, 0
- stc
 
 .end:
  pop rdx

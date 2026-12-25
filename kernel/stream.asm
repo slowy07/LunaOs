@@ -27,91 +27,96 @@ kernel_stream_out_default dq STATIC_EMPTY
 ;\trdi - pointer to the task in the queue
 kernel_stream_set:
  ; preserve the original registers
+ push rbx
  push rsi
  push rdi
+ push r12
+ push r13
+
+ ; remember the process structure
+ mov r12, rdi
 
  ; forget any streams left from a previous task in this entry
- mov qword [rdi + KERNEL_TASK_STRUCTURE.in], STATIC_EMPTY
- mov qword [rdi + KERNEL_TASK_STRUCTURE.out], STATIC_EMPTY
+ mov qword [r12 + KERNEL_TASK_STRUCTURE.in], STATIC_EMPTY
+ mov qword [r12 + KERNEL_TASK_STRUCTURE.out], STATIC_EMPTY
 
  ; create the input pipe of the process
  call kernel_stream
- jc .end ; not enough memory
+ jc .error ; not enough memory
 
- ; save the pointer to the input stream of the process
- mov qword [rdi + KERNEL_TASK_STRUCTURE.in], rsi
-
- ; number of the processes using the stream
- push rdi
- mov rdi, rsi
- call kernel_stream_retain
- pop rdi
+ ; remember the input stream of the process
+ mov r13, rsi
+ mov qword [r12 + KERNEL_TASK_STRUCTURE.in], r13
 
  ; use the same output stream as the parent?
  test bl, KERNEL_SERVICE_PROCESS_RUN_FLAG_out_default
- jz .own ; no
-
- ; save the pointer to the process structure
- push rdi
-
- ; fetch the identifier of the output stream of the parent
- call kernel_task_active
- mov rsi, qword [rdi + KERNEL_TASK_STRUCTURE.out]
-
- ; restore the pointer to the process structure
- pop rdi
-
- ; continue
- jmp .ready
-
-.no_memory:
- ; clear the dangling task reference before releasing the stream
- mov qword [rdi + KERNEL_TASK_STRUCTURE.in], STATIC_EMPTY
- mov rdi, rsi
- call kernel_stream_drop
-
- ; flag, error
- stc
-
- ; end of the procedure handling
- jmp .end
-
-.own:
- ; prepare the output stream of the process
- call kernel_stream
- jc .no_memory ; not enough memory
+ jnz .parent_out ; yes
 
  ; redirect the output of the child to the input of the parent?
  test bl, KERNEL_SERVICE_PROCESS_RUN_FLAG_out_to_in_parent
- jz .ready ; no
+ jnz .parent_in ; yes
 
- ; release the prepared pipe
- xchg rsi, rdi
- call kernel_stream_release
- xchg rdi, rsi
+ ; prepare the output stream of the process
+ call kernel_stream
+ jc .drop_input ; not enough memory
 
- ; save the pointer to the process structure
- push rdi
+ ; save the pointer to the output stream
+ mov qword [r12 + KERNEL_TASK_STRUCTURE.out], rsi
+ clc
+ jmp .end
 
- ; fetch the identifier of the input stream of the parent
+.parent_out:
+ ; fetch the active process properties
  call kernel_task_active
- mov rsi, qword [rdi + KERNEL_TASK_STRUCTURE.in]
+ test rdi, rdi
+ jz .drop_input
+ mov rdx, KERNEL_TASK_STRUCTURE.out
+ jmp .claim_parent
 
- ; restore the pointer to the process structure
- pop rdi
+.parent_in:
+ ; fetch the active process properties
+ call kernel_task_active
+ test rdi, rdi
+ jz .drop_input
+ mov rdx, KERNEL_TASK_STRUCTURE.in
 
-.ready:
- ; load the identifier of the output stream
- mov qword [rdi + KERNEL_TASK_STRUCTURE.out], rsi
+.claim_parent:
+ ; retain the parent stream atomically with the table scan
+ macro_lock kernel_stream_semaphore, 0
+ mov rax, qword [rdi + rdx]
+ test rax, rax
+ jz .claim_error
+ test byte [rax + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_active
+ jz .claim_error
+ inc qword [rax + KERNEL_STREAM_STRUCTURE_ENTRY.lock]
+ macro_unlock kernel_stream_semaphore, 0
 
- ; number of the processes using the stream
- mov rdi, rsi
- call kernel_stream_retain
+ ; attach the claimed stream
+ mov qword [r12 + KERNEL_TASK_STRUCTURE.out], rax
+ clc
+ jmp .end
+
+.claim_error:
+ ; unblock the access to the stream table
+ macro_unlock kernel_stream_semaphore, 0
+
+.drop_input:
+ ; clear the dangling task reference before releasing the input stream
+ mov qword [r12 + KERNEL_TASK_STRUCTURE.in], STATIC_EMPTY
+ mov rdi, r13
+ call kernel_stream_drop
+
+.error:
+ ; flag, error
+ stc
 
 .end:
  ; restore the original registers
+ pop r13
+ pop r12
  pop rdi
  pop rsi
+ pop rbx
 
  ; return from the procedure
  ret
@@ -206,7 +211,7 @@ kernel_stream:
  mov byte [rsi + KERNEL_STREAM_STRUCTURE_ENTRY.semaphore], STATIC_FALSE
 
  ; number of the processes using the stream
- mov qword [rsi + KERNEL_STREAM_STRUCTURE_ENTRY.lock], STATIC_EMPTY
+ mov qword [rsi + KERNEL_STREAM_STRUCTURE_ENTRY.lock], 1
 
  ; the stream is registered
  mov byte [rsi + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_active
@@ -288,26 +293,64 @@ kernel_stream_drop:
 
  macro_debug "kernel_stream_drop"
 
-kernel_stream_release:
+; input:
+;	rbx - identifier of the stream
+; output:
+;	CF flag - if the stream is not active
+kernel_stream_pin:
+ ; block the access to the stream table
+ macro_lock kernel_stream_semaphore, 0
+
+ ; is the stream active?
+ test rbx, rbx
+ jz .error
+ test byte [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_active
+ jz .error
+
+ ; pin the stream entry
+ inc qword [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.lock]
+
+ ; unblock the access to the stream table
+ macro_unlock kernel_stream_semaphore, 0
+ clc
+
+ ; return from the procedure
+ ret
+
+.error:
+ ; unblock the access to the stream table
+ macro_unlock kernel_stream_semaphore, 0
+ stc
+
+ ; return from the procedure
+ ret
+
+ macro_debug "kernel_stream_pin"
+
+; input:
+;	rbx - identifier of the stream
+kernel_stream_unpin:
  ; preserve the original register
  push rdi
 
  ; block the access to the stream table
  macro_lock kernel_stream_semaphore, 0
 
+ ; number of the references to the stream
+ dec qword [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.lock]
+ jnz .unlock
+
  ; release the area of the stream
- mov rdi, qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.address]
+ mov rdi, qword [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.address]
  call kernel_memory_release_page
 
- ; restore the pointer to the stream entry
- mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte]
-
  ; release the entry in the stream table
- mov qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.address], STATIC_EMPTY
- mov qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.data], STATIC_EMPTY
- mov qword [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.lock], STATIC_EMPTY
- mov byte [rdi + KERNEL_STREAM_STRUCTURE_ENTRY.flags], STATIC_EMPTY
+ mov qword [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.address], STATIC_EMPTY
+ mov qword [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.data], STATIC_EMPTY
+ mov qword [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.lock], STATIC_EMPTY
+ mov byte [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], STATIC_EMPTY
 
+.unlock:
  ; unblock the access to the stream table
  macro_unlock kernel_stream_semaphore, 0
 
@@ -317,7 +360,7 @@ kernel_stream_release:
  ; return from the procedure
  ret
 
- macro_debug "kernel_stream_release"
+ macro_debug "kernel_stream_unpin"
 
 ; input:
 ;\trbx - identifier of the stream
@@ -333,6 +376,10 @@ kernel_stream_receive:
  push rdi
  push r8
  push rcx
+
+ ; pin the stream entry while it is used
+ call kernel_stream_pin
+ jc .empty_fast
 
  ; block the access to the stream
  macro_lock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
@@ -401,6 +448,15 @@ kernel_stream_receive:
  ; unblock the access to the pipe
  macro_unlock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
 
+ ; release the pinned stream entry
+ call kernel_stream_unpin
+ jmp .restore
+
+.empty_fast:
+ ; no data transferred
+ mov qword [rsp], STATIC_EMPTY
+
+.restore:
  ; restore the original registers
  pop rcx
  pop r8
@@ -426,13 +482,21 @@ kernel_stream_insert:
  push rdi
  push rcx
 
+ ; pin the stream entry while it is used
+ call kernel_stream_pin
+ jc .error
+
  ; nothing to insert?
  test rcx, rcx
- jz .empty
+ jz .success_pinned
 
-.retry:
  ; block the access to the pipe
  macro_lock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
+
+ ; is there enough free space in the stream?
+ movzx eax, word [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.free]
+ cmp rcx, rax
+ ja .full_locked ; no, reject the whole write
 
  ; fetch the current pointer to the end of the data of the stream
  movzx edx, word [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.end]
@@ -440,18 +504,7 @@ kernel_stream_insert:
  ; set the destination pointer in the area of the stream
  mov rdi, qword [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.address]
 
-.next:
- ; is there enough free space in the stream?
- cmp cx, word [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.free]
- jbe .insert ; yes
-
- ; unblock the access to the stream
- macro_unlock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
-
- ; try once more
- jmp .retry
-
-.insert:
+.copy:
  ; fetch a value from the string
  lodsb
 
@@ -471,14 +524,14 @@ kernel_stream_insert:
 .continue:
  ; end of the string of the data?
  dec rcx
- jnz .next ; no, continue
+ jnz .copy ; no, continue
 
  ; save the current pointer to the end of the data of the stream
  mov word [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.end], dx
 
  ; remaining amount of the free space in the stream
- mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte]
- sub word [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.free], cx
+ mov rax, qword [rsp + STATIC_QWORD_SIZE_byte]
+ sub word [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.free], ax
 
  ; clear the flag: meta
  and byte [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], ~KERNEL_STREAM_FLAG_meta
@@ -486,16 +539,33 @@ kernel_stream_insert:
  ; unblock the access to the pipe
  macro_unlock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
 
- ; drop the saved size
- add rsp, STATIC_QWORD_SIZE_byte
+ ; release the pinned stream entry
+ call kernel_stream_unpin
+ clc
  jmp .restore
 
-.empty:
- ; drop the saved size
- add rsp, STATIC_QWORD_SIZE_byte
+.full_locked:
+ ; unblock the access to the pipe
+ macro_unlock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
+
+ ; release the pinned stream entry
+ call kernel_stream_unpin
+ stc
+ jmp .restore
+
+.success_pinned:
+ ; release the pinned stream entry
+ call kernel_stream_unpin
+ clc
+ jmp .restore
+
+.error:
+ ; flag, invalid stream
+ stc
 
 .restore:
  ; restore the original registers
+ pop rcx
  pop rdi
  pop rsi
  pop rdx

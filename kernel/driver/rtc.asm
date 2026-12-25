@@ -51,8 +51,16 @@ driver_rtc:
  ; increment the tick counter
  lock inc qword [rel driver_rtc_microtime]
 
- ; fetch the contents of register C
+ ; serialize access to the RTC command and data ports
+ macro_lock driver_rtc_semaphore, 0
+
+ ; select and read register C to clear the pending interrupt
+ mov al, DRIVER_RTC_PORT_STATUS_REGISTER_C
+ out DRIVER_RTC_PORT_command, al
  in al, DRIVER_RTC_PORT_data
+
+ ; release the RTC ports
+ macro_unlock driver_rtc_semaphore, 0
 
  ; tell the LAPIC that the hardware interrupt has been handled
  mov rax, qword [rel kernel_apic_base_address]
@@ -69,6 +77,9 @@ driver_rtc:
 driver_rtc_get_date_and_time:
  ; preserve the original register
  push rax
+
+ ; serialize access to the RTC command and data ports
+ macro_lock driver_rtc_semaphore, 0
 
  ; fetch the number of seconds
  mov al, DRIVER_RTC_PORT_second
@@ -98,6 +109,9 @@ driver_rtc_get_date_and_time:
  mov al, DRIVER_RTC_PORT_STATUS_REGISTER_C
  out DRIVER_RTC_PORT_command, al
  in al, DRIVER_RTC_PORT_data
+
+ ; release the RTC ports
+ macro_unlock driver_rtc_semaphore, 0
 
  ; restore the original register
  pop rax

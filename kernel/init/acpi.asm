@@ -247,7 +247,7 @@ kernel_init_acpi:
  mov rsi, kernel_init_string_error_apic
 
  ; was at least one APIC table processed?
- cmp byte [rel kernel_apic_count], STATIC_EMPTY
+ cmp word [rel kernel_apic_count], STATIC_EMPTY
  je .error ; no, display the error message
 
  ; error message

@@ -6,6 +6,7 @@ service_network_tx_count dq STATIC_EMPTY
 
 service_network_port_semaphore db STATIC_FALSE
 service_network_port_table dq STATIC_EMPTY
+service_network_tcp_semaphore db STATIC_FALSE
 
 service_network_stack_address dq STATIC_EMPTY
 

@@ -7,6 +7,9 @@ kernel_wm:
  %include "kernel/service/wm/init.asm"
 
 .loop:
+ ; serialize one complete render pass with object lifecycle operations
+ macro_lock kernel_wm_object_semaphore, 0
+
  ; check the mouse and keyboard events
  call kernel_wm_event
 
@@ -21,6 +24,8 @@ kernel_wm:
 
  ; check the position and state of the cursor
  call kernel_wm_cursor
+
+ macro_unlock kernel_wm_object_semaphore, 0
 
  ; release the remaining processor time
  call kernel_sleep

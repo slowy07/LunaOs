@@ -80,9 +80,10 @@ kernel_gc:
  call kernel_task_child
  jc .child_done
 
- ; force the child process to close
- lock btr qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active_bit
- lock bts qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed_bit
+ ; force the child process to close and stop before returning
+ mov rcx, qword [rdi + KERNEL_TASK_STRUCTURE.pid]
+ call kernel_task_pid_kill
+ jc .child
  jmp .child
 
 .child_done:

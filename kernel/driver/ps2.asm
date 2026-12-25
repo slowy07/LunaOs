@@ -124,6 +124,9 @@ driver_ps2_mouse_type db STATIC_EMPTY
 driver_ps2_mouse_packet db STATIC_EMPTY
 driver_ps2_mouse_state dw STATIC_EMPTY
 
+ align STATIC_QWORD_SIZE_byte, db STATIC_EMPTY
+driver_ps2_mouse_snapshot dq STATIC_EMPTY
+
  align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
 driver_ps2_keyboard_ring_head dq STATIC_EMPTY
 driver_ps2_keyboard_ring_tail dq STATIC_EMPTY
@@ -571,6 +574,7 @@ driver_ps2_mouse:
  ; preserve the original registers
  push rax
  push rbx
+ push rcx
  push rdx
 
  ; check whether the data belongs to the pointing device (mouse)
@@ -604,6 +608,16 @@ driver_ps2_mouse:
 
  ; keep the controller status
  mov byte [rel driver_ps2_mouse_state], al
+
+ ; publish a coherent snapshot of the current position and button state
+ movzx eax, word [rel driver_ps2_mouse_state]
+ shl rax, STATIC_MOVE_EAX_TO_HIGH_shift
+ movzx ecx, dx
+ shl rcx, STATIC_MOVE_AX_TO_HIGH_shift
+ or rax, rcx
+ movzx ecx, bx
+ or rax, rcx
+ mov qword [rel driver_ps2_mouse_snapshot], rax
 
  ; the next packet is an X axis displacement
  inc byte [rel driver_ps2_mouse_packet]
@@ -691,6 +705,16 @@ driver_ps2_mouse:
  mov word [rel driver_ps2_mouse_x], bx
  mov word [rel driver_ps2_mouse_y], dx
 
+ ; publish a coherent snapshot of the position and button state
+ movzx eax, word [rel driver_ps2_mouse_state]
+ shl rax, STATIC_MOVE_EAX_TO_HIGH_shift
+ movzx ecx, dx
+ shl rcx, STATIC_MOVE_AX_TO_HIGH_shift
+ or rax, rcx
+ movzx ecx, bx
+ or rax, rcx
+ mov qword [rel driver_ps2_mouse_snapshot], rax
+
 .end:
  ; tell the LAPIC that the hardware interrupt has been handled
  mov rax, qword [rel kernel_apic_base_address]
@@ -698,6 +722,7 @@ driver_ps2_mouse:
 
  ; restore the original registers
  pop rdx
+ pop rcx
  pop rbx
  pop rax
 

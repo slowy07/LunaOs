@@ -16,8 +16,14 @@ kernel_wm_zone_insert_by_object:
  cmp qword [rel kernel_wm_zone_list_records], KERNEL_WM_ZONE_LIST_limit
  jb .insert ; no
 
- xchg bx,bx
- jmp $
+ ; drop the fragment instead of hanging with the lock held
+ macro_unlock kernel_wm_zone_semaphore, 0
+ stc
+ pop rax
+ pop rsi
+ pop rdi
+ pop rdx
+ ret
 
 .insert:
  ; indirect pointer to the end of the zone list
@@ -51,6 +57,8 @@ kernel_wm_zone_insert_by_object:
  pop rdi
  pop rdx
 
+ clc
+
  ; return from the procedure
  ret
 
@@ -75,8 +83,13 @@ kernel_wm_zone_insert_by_register:
  cmp qword [rel kernel_wm_zone_list_records], KERNEL_WM_ZONE_LIST_limit
  jb .insert ; no
 
- xchg bx,bx
- jmp $
+ ; drop the fragment instead of hanging with the lock held
+ macro_unlock kernel_wm_zone_semaphore, 0
+ stc
+ pop rsi
+ pop rdx
+ pop rax
+ ret
 
 .insert:
  ; indirect pointer to the end of the zone list
@@ -106,6 +119,8 @@ kernel_wm_zone_insert_by_register:
  pop rsi
  pop rdx
  pop rax
+
+ clc
 
  ; return from the procedure
  ret

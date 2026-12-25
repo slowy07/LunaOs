@@ -104,6 +104,7 @@ kernel_gui_init:
  mov qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.id], rcx
 
  ; register the window
+ xor r8d, r8d
  call kernel_wm_object_insert
 
  ; configure the taskbar space
@@ -144,6 +145,7 @@ kernel_gui_init:
  mov qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.id], rcx
 
  ; register the window in the window manager
+ xor r8d, r8d
  call kernel_wm_object_insert
 
  ; create the context menu
@@ -178,6 +180,7 @@ kernel_gui_init:
  mov qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.id], rcx
 
  ; register the window in the window manager
+ xor r8d, r8d
  call kernel_wm_object_insert
 
  ; save the information about the last modification of the window list

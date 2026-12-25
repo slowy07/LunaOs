@@ -30,7 +30,8 @@ KERNEL_TASK_QUEUE_capacity equ STATIC_STRUCTURE_BLOCK.link / KERNEL_TASK_STRUCTU
 .stack resw 1 ; size of the context stack area in pages
 .length resb 1 ; number of characters in the process name
 .name resb 255 ; name of the process
-.pad resb 6 ; align the state flags to a full qword
+.software_reserved resw 1 ; code and binary map pages kept out of user release
+.pad resb 4 ; align the state flags to a full qword
 .flags resq 1 ; state flags of the process
 .SIZE:
  endstruc
@@ -182,6 +183,7 @@ kernel_task:
 .ap_entry:
  cli
  cld
+ lock inc word [rel kernel_init_ap_count]
  call kernel_apic_id_get
  mov r8, rax
  mov r9, qword [rel kernel_task_active_list]
@@ -213,9 +215,6 @@ kernel_task:
  jz .candidate_runnable
  cmp qword [r12 + KERNEL_TASK_STRUCTURE.wake], rbp
  ja .scan_next
-
- ; the sleep time has elapsed
- lock btr qword [r12 + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_sleep_bit
 
 .candidate_runnable:
  ; the task owning the current stack cannot be claimed again
@@ -366,6 +365,35 @@ kernel_task:
  iretq
 
 .select_common:
+ ; serialize the final task commit with kill, GC, and task allocation
+.select_lock:
+ mov al, STATIC_TRUE
+ xchg byte [rel kernel_task_semaphore], al
+ test al, al
+ jz .select_lock
+
+ ; revalidate the selected task at the final switch point
+ mov rax, qword [r15 + KERNEL_TASK_STRUCTURE.flags]
+ test rax, KERNEL_TASK_FLAG_secured
+ jz .select_abort
+ test rax, KERNEL_TASK_FLAG_closed
+ jnz .select_abort
+ test rax, KERNEL_TASK_FLAG_active
+ jz .select_abort
+ jmp .select_valid
+
+.select_abort:
+ ; the current owner keeps its claim until its stack is left
+ cmp r15, r10
+ je .select_skip
+ lock btr qword [r15 + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_processing_bit
+
+.select_skip:
+ mov byte [rel kernel_task_semaphore], STATIC_FALSE
+ mov r12, r15
+ jmp .scan_next
+
+.select_valid:
  ; record the processor and accounting start of the next task
  mov qword [r15 + KERNEL_TASK_STRUCTURE.cpu], r8
  mov qword [r15 + KERNEL_TASK_STRUCTURE.account], rbp
@@ -396,6 +424,8 @@ kernel_task:
  lock btr qword [r10 + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_processing_bit
 
 .restore_incoming:
+ mov byte [rel kernel_task_semaphore], STATIC_FALSE
+
  ; restore the floating point state of the next task
  mov rbp, qword [r15 + KERNEL_TASK_STRUCTURE.fpu]
  FXRSTOR64 [rbp]
@@ -462,9 +492,13 @@ kernel_task_child:
  cmp qword [rdi + KERNEL_TASK_STRUCTURE.parent], rax
  jne .child_next
 
- ; is the process active?
+ ; is the process active, running and not a service?
  test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active
  jz .child_next
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed
+ jnz .child_next
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ jnz .child_next
 
  ; return the pointer to the child process/thread
  mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x02], rdi
@@ -809,8 +843,9 @@ kernel_task_pid_kill:
  push rdi
  push r8
  push r9
+ push r10
 
- ; block the task queue during lookup and update
+ ; block the task queue during lookup
  macro_lock kernel_task_semaphore, 0
 
  mov rdi, qword [rel kernel_task_address]
@@ -848,8 +883,10 @@ kernel_task_pid_kill:
  test rax, KERNEL_TASK_FLAG_service
  jnz .kill_error
 
- lock btr qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active_bit
+ ; close the task and stop future scheduling; its processing claim
+ ; still protects the stack and address space until the owner leaves
  lock bts qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed_bit
+ lock btr qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active_bit
 
  macro_unlock kernel_task_semaphore, 0
  clc
@@ -860,6 +897,7 @@ kernel_task_pid_kill:
  stc
 
 .kill_restore:
+ pop r10
  pop r9
  pop r8
  pop rdi
@@ -921,11 +959,14 @@ kernel_task_kill:
  ; fetch the pointer to the thread in the task queue
  call kernel_task_active
 
- ; mark the thread as finished
- lock btr qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active_bit
+ ; mark the thread as finished while serialized with the scheduler
+ macro_lock kernel_task_semaphore, 0
  lock bts qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_closed_bit
+ lock btr qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_active_bit
+ macro_unlock kernel_task_semaphore, 0
 
  ; stop any further code execution of the thread and let the timer switch away
+ ; the processing claim stays set until the scheduler leaves this stack
 .stall:
  sti
  hlt

@@ -6,6 +6,7 @@
 ;	r10w - width of the zone
 ;	r11w - height of the zone
 kernel_wm_fill_insert_by_register:
+ macro_lock kernel_wm_fill_semaphore, 0
  ; preserve the original registers
  push rcx
  push rdi
@@ -31,7 +32,7 @@ kernel_wm_fill_insert_by_register:
  mov qword [rdi + KERNEL_WM_STRUCTURE_FILL.object], rax
 
  ; done
- jmp .end
+ jmp .success
 
 .next:
  ; move the pointer to the next entry
@@ -41,16 +42,23 @@ kernel_wm_fill_insert_by_register:
  dec rcx
  jnz .loop ; no
 
- ; error
- xchg bx,bx
- jmp $
+ ; list full, skip the fragment
+ jmp .error
 
-.end:
+.success:
  ; restore the original registers
  pop rdi
  pop rcx
+ macro_unlock kernel_wm_fill_semaphore, 0
+ clc
+ ret
 
- ; return from the procedure
+.error:
+ ; restore the original registers
+ pop rdi
+ pop rcx
+ macro_unlock kernel_wm_fill_semaphore, 0
+ stc
  ret
 
  macro_debug "kernel_wm_fill_insert_by_register"
@@ -58,6 +66,7 @@ kernel_wm_fill_insert_by_register:
 ; input:
 ;	rsi - pointer to the object
 kernel_wm_fill_insert_by_object:
+ macro_lock kernel_wm_fill_semaphore, 0
  ; preserve the original registers
  push rax
  push rcx
@@ -86,7 +95,7 @@ kernel_wm_fill_insert_by_object:
  mov qword [rdi], rax
 
  ; done
- jmp .end
+ jmp .success
 
 .next:
  ; move the pointer to the next entry
@@ -96,23 +105,33 @@ kernel_wm_fill_insert_by_object:
  dec rcx
  jnz .loop ; no
 
- ; error
- xchg bx,bx
- jmp $
+ ; list full, skip the fragment
+ jmp .error
 
-.end:
+.success:
  ; restore the original registers
  pop rsi
  pop rdi
  pop rcx
  pop rax
+ macro_unlock kernel_wm_fill_semaphore, 0
+ clc
+ ret
 
- ; return from the procedure
+.error:
+ ; restore the original registers
+ pop rsi
+ pop rdi
+ pop rcx
+ pop rax
+ macro_unlock kernel_wm_fill_semaphore, 0
+ stc
  ret
 
  macro_debug "kernel_wm_fill_insert_by_object"
 
 kernel_wm_fill:
+ macro_lock kernel_wm_fill_semaphore, 0
  ; preserve the original registers
  push rax
  push rcx
@@ -265,12 +284,7 @@ kernel_wm_fill:
  jmp .continue
 
 .overflow:
- ; process the fragment once again as a zone
- mov rax, qword [rsp]
- call kernel_wm_zone_insert_by_object
- call kernel_wm_zone
-
- ; skip the fragment
+ ; the fragment extends outside the filling object, skip it
  jmp .leave
 
 .transparent_max:
@@ -329,6 +343,7 @@ kernel_wm_fill:
  pop rdx
  pop rcx
  pop rax
+ macro_unlock kernel_wm_fill_semaphore, 0
 
  ; return from the procedure
  ret

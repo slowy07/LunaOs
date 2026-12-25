@@ -1,4 +1,23 @@
 
+
+%macro kernel_service_vfs_unlock 0
+ mov byte [rel kernel_vfs_semaphore], STATIC_FALSE
+
+ ; restore IF from the flags saved by macro_lock while keeping the service result flags
+ push rax
+ pushfq
+ pop rax
+ btr rax, 9 ; interrupt flag
+ bt qword [rsp + STATIC_QWORD_SIZE_byte], 9
+ jnc %%if_off
+ bts rax, 9
+%%if_off:
+ push rax
+ popfq
+ pop rax
+ lea rsp, [rsp + STATIC_QWORD_SIZE_byte]
+%endmacro
+
 kernel_service:
  ; preserve the original registers
  push rbp
@@ -149,6 +168,7 @@ kernel_service:
 ; output:
 ;\trcx - PID of the started process
 .process_run:
+ macro_lock kernel_vfs_semaphore, 0
  ; preserve the original registers
  push rsi
  push rdi
@@ -191,6 +211,7 @@ kernel_service:
  pop rcx
  pop rdi
  pop rsi
+ kernel_service_vfs_unlock
 
  ; end of the option handling
  jmp kernel_service.end
@@ -399,6 +420,7 @@ kernel_service:
 .process_stream_out_char_loop:
  ; send the value to the standard output
  call kernel_stream_insert
+ jc .process_stream_out_char_end ; stream full or invalid
 
  ; were all the copies of the character sent?
  dec rdx
@@ -447,44 +469,58 @@ kernel_service:
  mov rdx, qword [rdi + KERNEL_TASK_STRUCTURE.in]
 
 .process_stream_meta_selected:
- ; block the access to the stream table
- macro_lock kernel_stream_semaphore, 0
+ ; remember the flags and pin the stream entry
+ mov al, bl
+ mov rbx, rdx
+ call kernel_stream_pin
+ jc .process_stream_meta_unlocked_error
+
+ ; block the access to the selected stream
+ macro_lock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
 
  ; store the data?
- test bl, KERNEL_SERVICE_PROCESS_STREAM_META_FLAG_set
+ test al, KERNEL_SERVICE_PROCESS_STREAM_META_FLAG_set
  jz .process_stream_meta_read ; no
 
  ; store the data into the metadata stream
- mov rdi, rdx
+ mov rdi, rbx
  add rdi, KERNEL_STREAM_STRUCTURE_ENTRY.meta
+ mov rsi, qword [rsp + STATIC_QWORD_SIZE_byte * 0x02] ; saved rsi
+ mov ecx, KERNEL_STREAM_META_SIZE_byte
  rep movsb
 
  ; raise the flag, the metadata are up to date
- or byte [rdx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_meta
+ or byte [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_meta
 
  ; end of the handling
- macro_unlock kernel_stream_semaphore, 0
+ macro_unlock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
+ call kernel_stream_unpin
+ clc
  jmp .process_stream_meta_end
 
 .process_stream_meta_read:
  ; the metadata are up to date?
- test byte [rdx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_meta
+ test byte [rbx + KERNEL_STREAM_STRUCTURE_ENTRY.flags], KERNEL_STREAM_FLAG_meta
  jz .process_stream_meta_locked_error
 
  ; send the metadata to the process
- mov rsi, rdx
+ mov rsi, rbx
  add rsi, KERNEL_STREAM_STRUCTURE_ENTRY.meta
  mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte] ; saved rdi
+ mov ecx, KERNEL_STREAM_META_SIZE_byte
  rep movsb
 
  ; end of the procedure handling
- macro_unlock kernel_stream_semaphore, 0
+ macro_unlock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
+ call kernel_stream_unpin
+ clc
  jmp .process_stream_meta_end
 
 .process_stream_meta_locked_error:
- macro_unlock kernel_stream_semaphore, 0
+ macro_unlock rbx, KERNEL_STREAM_STRUCTURE_ENTRY.semaphore
+ call kernel_stream_unpin
 
-.process_stream_meta_error:
+.process_stream_meta_unlocked_error:
  ; flag, error
  stc
 
@@ -667,22 +703,89 @@ kernel_service:
  push r11
  push rdi
 
- ; address of the area to release
- mov rax, rdi
+ ; reject empty or unaligned releases
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte * 0x02]
+ test rcx, rcx
+ jz .process_memory_release_error
+ mov rax, qword [rsp]
+ test rax, STATIC_PAGE_SIZE_byte - 1
+ jnz .process_memory_release_error
+
+ ; fetch the active task and validate its software map
+ call kernel_task_active
+ test rdi, rdi
+ jz .process_memory_release_error
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ jnz .process_memory_release_error
+ cmp qword [rdi + KERNEL_TASK_STRUCTURE.map], STATIC_EMPTY
+ je .process_memory_release_error
+ mov r10, rdi
+
+ ; the requested area must lie inside the user software region
+ mov rax, qword [rsp]
+ mov rdx, SOFTWARE_BASE_address
+ cmp rax, rdx
+ jb .process_memory_release_error
+ sub rax, rdx
+ test rax, STATIC_PAGE_SIZE_byte - 1
+ jnz .process_memory_release_error
+ shr rax, STATIC_DIVIDE_BY_PAGE_shift
+
+ ; the code and binary map pages stay reserved
+ movzx edx, word [r10 + KERNEL_TASK_STRUCTURE.software_reserved]
+ cmp rax, rdx
+ jb .process_memory_release_error
+
+ ; convert the requested size into pages and validate the range
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte * 0x02]
+ call library_page_from_size
+ test rcx, rcx
+ jz .process_memory_release_error
+ add rax, rcx
+ jc .process_memory_release_error
+ cmp rax, qword [r10 + KERNEL_TASK_STRUCTURE.map_size]
+ ja .process_memory_release_error
+
+ ; require every page in the range to be allocated in the process map
+ mov rsi, qword [r10 + KERNEL_TASK_STRUCTURE.map]
+ mov rax, qword [rsp]
+ mov rdx, SOFTWARE_BASE_address
+ sub rax, rdx
+ shr rax, STATIC_PAGE_SIZE_shift
+ mov rdx, rax
+ shr rax, STATIC_MULTIPLE_BY_64_shift
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rsi, rax
+ mov rax, rdx
+ and eax, STATIC_QWORD_SIZE_byte * 8 - 1
+ mov r9, rcx
+.process_memory_preflight:
+ bt qword [rsi], rax
+ jc .process_memory_release_error
+ inc rax
+ dec r9
+ jnz .process_memory_preflight
 
  ; page table of the process
+ mov rax, qword [rsp]
  mov r11, cr3
-
- ; size of the area in pages
- call library_page_from_size
-
- ; release the area
  call kernel_memory_release_task
+ jc .process_memory_release_error
 
  ; release the area in the binary memory map of the process
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte * 0x02]
+ call library_page_from_size
  mov rdi, qword [rsp]
  call kernel_memory_release_task_secured
+ jc .process_memory_release_error
 
+ clc
+ jmp .process_memory_release_restore
+
+.process_memory_release_error:
+ stc
+
+.process_memory_release_restore:
  ; restore the original registers
  pop rdi
  pop r11
@@ -758,6 +861,7 @@ kernel_service:
 ;\trcx - number of characters in the string
 ;\trsi - pointer to the string
 .process_dir_change:
+ macro_lock kernel_vfs_semaphore, 0
  ; preserve the original registers
  push rax
  push rcx
@@ -810,6 +914,7 @@ kernel_service:
  pop rsi
  pop rcx
  pop rax
+ kernel_service_vfs_unlock
 
  ; end of the option handling
  jmp kernel_service.end
@@ -849,6 +954,7 @@ kernel_service:
 ;\trsi - pointer to the string representing the path
 ;\trdi - pointer to the data
 .vfs_write:
+ macro_lock kernel_vfs_semaphore, 0
  ; preserve the original registers
  push rax
  push rcx
@@ -882,6 +988,7 @@ kernel_service:
  pop rsi
  pop rcx
  pop rax
+ kernel_service_vfs_unlock
 
  ; end of the option handling
  jmp kernel_service.end
@@ -893,6 +1000,7 @@ kernel_service:
 ;\trsi - pointer to the string representing the path
 ;\tdl - KERNEL_VFS_REMOVE_MODE_*
 .vfs_remove:
+ macro_lock kernel_vfs_semaphore, 0
  ; preserve the original registers
  push rax
  push rcx
@@ -910,6 +1018,7 @@ kernel_service:
  pop rsi
  pop rcx
  pop rax
+ kernel_service_vfs_unlock
 
  ; end of the option handling
  jmp kernel_service.end
@@ -924,6 +1033,7 @@ kernel_service:
 ;\trcx - size of the file in Bytes
 ;\trdi - pointer to the area with the data of the file
 .vfs_read:
+ macro_lock kernel_vfs_semaphore, 0
  ; preserve the original registers
  push rax
  push rsi
@@ -991,6 +1101,7 @@ kernel_service:
  pop rdi
  pop rsi
  pop rax
+ kernel_service_vfs_unlock
 
  ; end of the option handling
  jmp kernel_service.end
@@ -1004,6 +1115,7 @@ kernel_service:
 ;\trcx - number of the entries
 ;\trdi - pointer to the area with the entries
 .vfs_dir:
+ macro_lock kernel_vfs_semaphore, 0
  ; preserve the original registers
  push rax
  push rbx
@@ -1121,6 +1233,7 @@ kernel_service:
  pop rdx
  pop rbx
  pop rax
+ kernel_service_vfs_unlock
 
  ; end of the option handling
  jmp kernel_service.end
@@ -1132,6 +1245,7 @@ kernel_service:
 ;\tdl - type of the file
 ;\trsi - pointer to the path
 .vfs_touch:
+ macro_lock kernel_vfs_semaphore, 0
  ; preserve the original registers
  push rax
  push rdi
@@ -1147,6 +1261,7 @@ kernel_service:
  ; restore the original registers
  pop rdi
  pop rax
+ kernel_service_vfs_unlock
 
  ; end of the option handling
  jmp kernel_service.end
@@ -1160,6 +1275,7 @@ kernel_service:
 ;\tCF flag - if the file does not exist
 ;\tbl - type of the file
 .vfs_exist:
+ macro_lock kernel_vfs_semaphore, 0
  ; error code, none
  xor eax, eax
 
@@ -1184,6 +1300,7 @@ kernel_service:
  pop rdi
  pop rsi
  pop rcx
+ kernel_service_vfs_unlock
 
  ; return the error code
  mov qword [rsp], rax

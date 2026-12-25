@@ -25,7 +25,7 @@ KERNEL_APIC_IRQ_number equ 0x20
 kernel_apic_base_address dq STATIC_EMPTY
 kernel_apic_size dq STATIC_EMPTY
 
-kernel_apic_count db STATIC_EMPTY
+kernel_apic_count dw STATIC_EMPTY
 
 kernel_apic_id_table times 0x0100 db STATIC_EMPTY
 

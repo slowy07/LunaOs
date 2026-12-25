@@ -47,5 +47,6 @@
 
  ; display the window
  mov al, KERNEL_WM_WINDOW_update
+ mov rsi, console_window
  or qword [rsi + LIBRARY_BOSU_STRUCTURE_WINDOW.SIZE + LIBRARY_BOSU_STRUCTURE_WINDOW_EXTRA.flags], LIBRARY_BOSU_WINDOW_FLAG_visible | LIBRARY_BOSU_WINDOW_FLAG_flush
  int KERNEL_WM_IRQ

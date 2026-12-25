@@ -173,10 +173,13 @@ kernel_gui_taskbar_event:
  cmp rsi, kernel_gui_window_taskbar.element_label_clock
  je .end ; yes, no action
 
+ ; serialize object access with the window manager
+ macro_lock kernel_wm_object_semaphore, 0
+
  ; fetch the pointer to the object based on the window identifier
  mov rbx, qword [rsi + LIBRARY_BOSU_STRUCTURE_ELEMENT_TASKBAR.element + LIBRARY_BOSU_STRUCTURE_ELEMENT.event]
  call kernel_wm_object_by_id
- jc .end ; the entry is stale, the object is already gone
+ jc .event_unlock ; the entry is stale, the object is already gone
 
  ; change the visibility of the object
  xor word [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], KERNEL_WM_OBJECT_FLAG_visible
@@ -195,6 +198,9 @@ kernel_gui_taskbar_event:
 .unfocused:
  ; process the taskbar once again
  mov qword [rel kernel_gui_window_taskbar_modify_time], STATIC_EMPTY
+
+.event_unlock:
+ macro_unlock kernel_wm_object_semaphore, 0
 
 .end:
  ; restore the original registers
@@ -304,6 +310,7 @@ kernel_gui_taskbar:
  mov rbx, qword [r8]
  call kernel_wm_object_by_id
  pop rbx
+ jc .next
 
  ; preserve the original registers
  push rdi

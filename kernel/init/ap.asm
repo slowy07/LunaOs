@@ -32,8 +32,13 @@
  mov rax, qword [rel kernel_page_pml4_address]
  mov cr3, rax
 
- ; set the temporary stack top pointer for the logical processor
- mov rsp, KERNEL_STACK_TEMPORARY_pointer
+ ; set the private temporary stack top pointer for the logical processor
+ mov rax, qword [rel kernel_apic_base_address]
+ mov eax, dword [rax + KERNEL_APIC_ID_register]
+ shr eax, 24
+ mov rsi, kernel_init_ap_stack_table
+ mov rsp, qword [rsi + rax * STATIC_QWORD_SIZE_byte]
+ add rsp, STATIC_PAGE_SIZE_byte
 
  ; ONLY ONE LOGICAL PROCESSOR AT A TIME MAY RUN THE PAGING PROCEDURE BELOW
  macro_lock kernel_init_ap_semaphore, 0
@@ -91,9 +96,6 @@
 
  ; point at the start of the task queue
  mov rdi, qword [rel kernel_task_address]
-
- ; logical processor initialised
- inc byte [rel kernel_init_ap_count]
 
  ; assign the first task for the logical processor
  jmp kernel_task.ap_entry

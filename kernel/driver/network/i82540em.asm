@@ -209,6 +209,7 @@ driver_nic_i82540em_irq:
  push rcx
  push rdx
  push rsi
+ push rdi
  pushf
 
  ; fetch the controller status
@@ -256,6 +257,10 @@ driver_nic_i82540em_irq:
  ; send the message
  call kernel_ipc_insert
 
+ ; the IPC copied the packet, release the original buffer page
+ mov rdi, rsi
+ call kernel_memory_release_page
+
 .received:
  ; tell the controller that the packet has been processed
  mov rsi, qword [rel driver_nic_i82540em_rx_base_address]
@@ -273,6 +278,7 @@ driver_nic_i82540em_irq:
 
  ; restore the original registers
  popf
+ pop rdi
  pop rsi
  pop rdx
  pop rcx
@@ -289,24 +295,29 @@ driver_nic_i82540em_irq:
 ; output:
 ;	CF flag - set on error
 driver_nic_i82540em_rx_release:
- ; preserve the original register
+ ; preserve the original registers
+ push rbp
  push rax
  push rdi
 
- ; point at the first descriptor
- mov rax, qword [rel driver_nic_i82540em_rx_base_address]
+ ; buffers are not reserved pages
+ xor ebp, ebp
 
  ; prepare the new buffer
  call kernel_memory_alloc_page
  jc .end ; no free space
 
+ ; point at the first descriptor
+ mov rax, qword [rel driver_nic_i82540em_rx_base_address]
+
  ; set the new buffer
  mov qword [rax + DRIVER_NIC_I82540EM_STRUCTURE_RCTL_RDESC_entry.base_address], rdi
 
 .end:
- ; restore the original register
+ ; restore the original registers
  pop rdi
  pop rax
+ pop rbp
 
  ; return from the procedure
  ret

@@ -5,6 +5,7 @@
 ;	CF flag - if there is no space
 ;	rsi - pointer to the record in the object table
 kernel_wm_object_insert:
+ macro_lock kernel_wm_object_semaphore, 0
  ; preserve the original registers
  push rax
  push rcx
@@ -13,7 +14,7 @@ kernel_wm_object_insert:
 
  ; does the list have free entries?
  cmp qword [rel kernel_wm_object_list_length], KERNEL_WM_OBJECT_LIST_limit
- je .error ; no space
+ jae .error ; no space
 
  ; find a free record in the table
  call kernel_wm_object_table_entry
@@ -22,20 +23,19 @@ kernel_wm_object_insert:
  ; preserve the pointer to the beginning of the record in the table
  push rdi
 
- ; load the object
- mov rcx, (KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.SIZE) >> STATIC_DIVIDE_BY_QWORD_shift
+ ; load the caller-owned prefix of the object
+ mov rcx, KERNEL_WM_OBJECT_SOURCE_SIZE >> STATIC_DIVIDE_BY_QWORD_shift
  rep movsq
 
  ; fetch the pointer to the beginning of the record in the table
  mov rdi, qword [rsp]
 
+ ; remember the process mapping of the window, zero for kernel-owned windows
+ mov qword [rdi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.user_address], r8
+
  ; fetch the PID of the process (window owner)
  call kernel_task_active_pid
  mov qword [rdi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.pid], rax
-
-
- ; lock access to modifying the object list
- macro_lock kernel_wm_object_semaphore, 0
 
  ; number of entries of the object list
  mov rcx, qword [rel kernel_wm_object_list_length]
@@ -53,8 +53,6 @@ kernel_wm_object_insert:
 
  ; N entries left to check
  dec rcx
-
- ; insert the registered object before the arbiter (if it exists)
 
  ; is the object an arbiter?
  test word [rax + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], KERNEL_WM_OBJECT_FLAG_arbiter
@@ -97,41 +95,37 @@ kernel_wm_object_insert:
 
 .found:
  ; restore the pointer to the table record position
- mov rax, qword [rsp + STATIC_QWORD_SIZE_byte]
+ mov rax, qword [rsp]
 
  ; store the pointer in the object list entry
  mov qword [rsi - KERNEL_WM_STRUCTURE_OBJECT_LIST_ENTRY.SIZE], rax
 
  ; return the pointer of the registered object
- mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x02], rax
+ mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x01], rax
 
  ; object registered on the list
  inc qword [rel kernel_wm_object_list_length]
 
- ; release access to modifying the object list
- macro_unlock kernel_wm_object_semaphore, 0
-
- ; success
- clc
-
  ; drop the saved record pointer
- pop rax
+ add rsp, STATIC_QWORD_SIZE_byte
 
- ; end of the procedure
- jmp .end
-
-.error:
- ; flag, error
- stc
-
-.end:
  ; restore the original registers
  pop rsi
  pop rdi
  pop rcx
  pop rax
+ macro_unlock kernel_wm_object_semaphore, 0
+ clc
+ ret
 
- ; return from the procedure
+.error:
+ ; restore the original registers
+ pop rsi
+ pop rdi
+ pop rcx
+ pop rax
+ macro_unlock kernel_wm_object_semaphore, 0
+ stc
  ret
 
  macro_debug "kernel_wm_object_insert"
@@ -159,7 +153,7 @@ kernel_wm_object_table_entry:
 
  ; end of the records in the object table data block?
  dec rcx
- jz .loop ; no
+ jz .next ; yes
 
  ; move the pointer to the next record
  add rsi, KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.SIZE
@@ -175,7 +169,7 @@ kernel_wm_object_table_entry:
 
 .continue:
  ; load the next object table data block
- mov rsi, qword [abs STATIC_STRUCTURE_BLOCK.link]
+ mov rsi, qword [rsi + STATIC_STRUCTURE_BLOCK.link]
 
  ; continue processing
  jmp .block
@@ -184,6 +178,9 @@ kernel_wm_object_table_entry:
  ; prepare a new data block for the object table
  call kernel_memory_alloc_page
  jc .error ; no space
+
+ ; clear the new data block before linking it
+ call kernel_page_drain
 
  ; attach the data block to the end of the object table
  mov qword [rsi + STATIC_STRUCTURE_BLOCK.link], rdi
@@ -269,19 +266,28 @@ kernel_wm_object:
 ;	rcx - PID of the process
 kernel_wm_object_drain:
  ; preserve the original registers
+ push rcx
  push rsi
 
 .next:
- ; close all objects belonging to the process
+ ; claim the next object belonging to the process
+ macro_lock kernel_wm_object_semaphore, 0
  call kernel_wm_object_by_pid
- jc .end ; all closed
+ jc .done
+ and word [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], ~KERNEL_WM_OBJECT_FLAG_visible
+ or word [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], KERNEL_WM_OBJECT_FLAG_deleting
+ macro_unlock kernel_wm_object_semaphore, 0
 
- ; remove the object
- call kernel_wm_object_delete
+ call kernel_wm_object_delete_claimed
+ jmp .next
+
+.done:
+ macro_unlock kernel_wm_object_semaphore, 0
 
 .end:
  ; restore the original registers
  pop rsi
+ pop rcx
 
  ; return from the procedure
  ret
@@ -312,6 +318,10 @@ kernel_wm_object_by_pid:
  ; end of the entries on the object list?
  test rax, rax
  jz .error ; yes
+
+ ; skip an object already being deleted
+ test word [rax + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], KERNEL_WM_OBJECT_FLAG_deleting
+ jnz .loop
 
  ; does the object carry the searched process PID?
  cmp qword [rax + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.pid], rcx
@@ -360,9 +370,19 @@ kernel_wm_object_by_id:
  ; fetch the object pointer from the list
  lodsq
 
+ ; stop on a missing entry before dereferencing it
+ test rax, rax
+ jz .error
+
+ ; skip an object already being deleted
+ test word [rax + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], KERNEL_WM_OBJECT_FLAG_deleting
+ jnz .loop_next
+
  ; does the object carry the searched identifier?
  cmp qword [rax + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.id], rbx
  je .found ; yes
+
+.loop_next:
 
  ; end of the entries on the object list?
  cmp qword [rsi], STATIC_EMPTY
@@ -390,6 +410,48 @@ kernel_wm_object_by_id:
  ; information for Bochs
  macro_debug "kernel_wm_object_by_id"
 
+; input:
+;	rsi - pointer to the object table record
+; output:
+;	CF flag, if the object is not on the list
+kernel_wm_object_active_set:
+ macro_lock kernel_wm_object_semaphore, 0
+ ; preserve the original registers
+ push rcx
+ push rdi
+ push rsi
+
+ ; search the object list for the live record
+ mov rcx, qword [rel kernel_wm_object_list_length]
+ mov rdi, qword [rel kernel_wm_object_list_address]
+
+.loop:
+ test rcx, rcx
+ jz .error
+ cmp qword [rdi], rsi
+ je .found
+ add rdi, KERNEL_WM_STRUCTURE_OBJECT_LIST_ENTRY.SIZE
+ dec rcx
+ jmp .loop
+
+.found:
+ mov qword [rel kernel_wm_object_active_pointer], rsi
+ pop rsi
+ pop rdi
+ pop rcx
+ macro_unlock kernel_wm_object_semaphore, 0
+ clc
+ ret
+
+.error:
+ pop rsi
+ pop rdi
+ pop rcx
+ macro_unlock kernel_wm_object_semaphore, 0
+ stc
+ ret
+
+ macro_debug "kernel_wm_object_active_set"
 
 ; output:
 ;	rcx - new identifier
@@ -501,9 +563,6 @@ kernel_wm_object_up:
  push rdi
  push rsi
 
- ; lock access to modifying the object list
- macro_lock kernel_wm_object_semaphore, 0
-
  ; shifting an entry on the object list is not equivalent to modifying the record in the object table
  push qword [rel kernel_wm_object_list_modify_time]
 
@@ -559,8 +618,6 @@ kernel_wm_object_up:
  ; restore the original time of the last modification of the object list
  pop qword [rel kernel_wm_object_list_modify_time]
 
- ; release access to modifying the object list
- macro_unlock kernel_wm_object_semaphore, 0
  clc
  jmp .end_done
 
@@ -568,8 +625,6 @@ kernel_wm_object_up:
  ; restore the original time of the last modification of the object list
  pop qword [rel kernel_wm_object_list_modify_time]
 
- ; release access to modifying the object list
- macro_unlock kernel_wm_object_semaphore, 0
  stc
 
 .end_done:
@@ -592,11 +647,12 @@ kernel_wm_object_remove:
  push rsi
  push rdi
 
- ; lock access to modifying the object list
- macro_lock kernel_wm_object_semaphore, 0
+ cld
 
  ; look for the pointer in the object list entry
  mov rcx, qword [rel kernel_wm_object_list_length]
+ test rcx, rcx
+ jz .unlock_error
  mov rdi, qword [rel kernel_wm_object_list_address]
 
 .search:
@@ -647,14 +703,10 @@ kernel_wm_object_remove:
  mov qword [rel kernel_wm_object_list_modify_time], rcx
 
 .unlock_success:
- ; release access to modifying the object list
- macro_unlock kernel_wm_object_semaphore, 0
  clc
  jmp .unlock_done
 
 .unlock_error:
- ; release access to modifying the object list
- macro_unlock kernel_wm_object_semaphore, 0
  stc
 
 .unlock_done:
@@ -881,36 +933,109 @@ kernel_wm_object_id_new:
  macro_debug "kernel_wm_object_id_new"
 
 ; input:
-;	rsi - pointer to the object table record
-kernel_wm_object_delete:
+;	rsi - pointer to the object table record claimed for deletion
+kernel_wm_object_delete_claimed:
  ; preserve the original registers
+ push rax
+ push rbx
  push rcx
+ push rdx
  push rdi
+ push rsi
+ push r8
+ push r9
+ push r10
 
- ; fetch the size of the object space and convert to pages
- mov ecx, dword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.size]
- call library_page_from_size
+ ; block render passes until the object is detached
+ macro_lock kernel_wm_object_semaphore, 0
 
- ; release the object space
- mov rdi, qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.address]
- call kernel_memory_release
+ ; make sure the object stops rendering while it is being detached
+ and word [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], ~KERNEL_WM_OBJECT_FLAG_visible & ~KERNEL_WM_OBJECT_FLAG_flush & ~KERNEL_WM_OBJECT_FLAG_undraw
+ or word [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], KERNEL_WM_OBJECT_FLAG_deleting
 
- ; redraw the space under the object
- mov word [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], ~KERNEL_WM_OBJECT_FLAG_visible | KERNEL_WM_OBJECT_FLAG_undraw
+ ; queue a redraw of the space under the object when other objects remain
+ cmp qword [rel kernel_wm_object_list_length], 0x01
+ jbe .no_zone
+ mov rdi, qword [rel kernel_wm_zone_list_records]
+ mov rax, rsi
+ call kernel_wm_zone_insert_by_object
 
-.wait:
- ; has the space under the object been redrawn?
- test word [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], KERNEL_WM_OBJECT_FLAG_undraw
- jnz .wait ; no, wait
+ ; the zone must not match a reused table record later; 1 is never a valid
+ ; object pointer and is non-zero, so zone.asm still processes the zone
+ mov rcx, qword [rel kernel_wm_zone_list_records]
+ cmp rcx, rdi
+ jbe .no_zone
+ imul rdi, KERNEL_WM_STRUCTURE_ZONE.SIZE
+ add rdi, qword [rel kernel_wm_zone_list_address]
+ cmp qword [rdi + KERNEL_WM_STRUCTURE_ZONE.object], rsi
+ jne .no_zone
+ mov qword [rdi + KERNEL_WM_STRUCTURE_ZONE.object], 0x01
 
+.no_zone:
  ; remove the object from the list
  call kernel_wm_object_remove
+ jc .remove_failed
 
+ ; fetch the backing, owner, process mapping and size before clearing
+ mov rbx, qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.address]
+ mov r8, qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.user_address]
+ mov r9, qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.pid]
+ mov ecx, dword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.size]
+
+ ; clear the table record so it can be reused
+ mov qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.address], STATIC_EMPTY
+ mov dword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.size], STATIC_EMPTY
+ mov word [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.flags], STATIC_EMPTY
+ mov qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.id], STATIC_EMPTY
+ mov qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.user_address], STATIC_EMPTY
+ mov qword [rsi + KERNEL_WM_STRUCTURE_OBJECT.SIZE + KERNEL_WM_STRUCTURE_OBJECT_EXTRA.pid], STATIC_EMPTY
+
+ macro_unlock kernel_wm_object_semaphore, 0
+
+ ; convert the size to pages
+ call library_page_from_size
+ mov r10, rcx
+
+ ; detach the owner mapping while the owner is the running task
+ test r8, r8
+ jz .release_backing
+ call kernel_task_active_pid
+ cmp rax, r9
+ jne .release_backing
+
+ mov rdi, r8
+ mov rsi, rbx
+ mov rcx, r10
+ call kernel_page_unmap_virtual
+ mov rdi, r8
+ mov rcx, r10
+ call kernel_memory_release_task_secured
+
+.release_backing:
+ ; release the kernel backing space
+ mov rdi, rbx
+ mov rcx, r10
+ call kernel_memory_release
+ clc
+ jmp .done
+
+.remove_failed:
+ macro_unlock kernel_wm_object_semaphore, 0
+ stc
+
+.done:
  ; restore the original registers
+ pop r10
+ pop r9
+ pop r8
+ pop rsi
  pop rdi
+ pop rdx
  pop rcx
+ pop rbx
+ pop rax
 
  ; return from the procedure
  ret
 
- macro_debug "kernel_wm_object_delete"
+ macro_debug "kernel_wm_object_delete_claimed"

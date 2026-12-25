@@ -19,6 +19,22 @@ kernel_init_smp:
  mov rdi, 0x7000 ; 0x0000:0x7000
  rep movsb
 
+ ; reserve a private temporary stack for every logical processor
+ xor ebp, ebp
+ mov rsi, kernel_apic_id_table
+ movzx ecx, word [rel kernel_apic_count]
+.stack_alloc:
+ dec ecx
+ js .stack_alloc_done
+ xor eax, eax
+ lodsb
+ call kernel_memory_alloc_page
+ jc kernel_panic_memory
+ lea rbx, [rel kernel_init_ap_stack_table]
+ mov qword [rbx + rax * STATIC_QWORD_SIZE_byte], rdi
+ jmp .stack_alloc
+.stack_alloc_done:
+
  ; open the target path for the logical processors in the init routines
  mov byte [rel kernel_init_smp_semaphore], STATIC_TRUE
 
@@ -107,3 +123,10 @@ kernel_init_smp:
  jmp .start
 
 .finish:
+ jmp kernel_init_smp_finish
+
+ align STATIC_QWORD_SIZE_byte, db STATIC_EMPTY
+kernel_init_ap_stack_table:
+ times 0x0100 dq STATIC_EMPTY
+
+kernel_init_smp_finish:

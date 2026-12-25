@@ -641,7 +641,7 @@ kernel_page_map_virtual:
 
  ; is the calling process a service?
  test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
- jnz .end ; ignore the call
+ jnz .success ; ignore the call
 
  ; default page tables of the process
  mov bx, KERNEL_PAGE_FLAG_user | KERNEL_PAGE_FLAG_write | KERNEL_PAGE_FLAG_available
@@ -683,7 +683,9 @@ kernel_page_map_virtual:
  dec rcx
  jnz .record
 
- ; end of the procedure
+.success:
+ ; flag, success
+ clc
  jmp .end
 
 .error:
@@ -709,6 +711,108 @@ kernel_page_map_virtual:
  ret
 
  macro_debug "kernel_page_map_virtual"
+
+; input:
+;	rdi - address of the virtual area to detach
+;	rsi - expected kernel backing address
+;	rcx - size of the area in pages
+; notes:
+;	clears only virtual leaf records pointing at the expected backing pages;
+;	empty parent tables are left for the regular purge path
+kernel_page_unmap_virtual:
+ ; preserve the original registers
+ push rax
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+ push r9
+ push r10
+ push r11
+
+ mov r11, cr3
+
+.page:
+ test rcx, rcx
+ jz .done
+
+ ; PML4 record
+ mov rax, rdi
+ shr rax, 39
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rax, r11
+ mov r8, qword [rax]
+ test r8, r8
+ jz .next
+ and r8w, STATIC_PAGE_mask
+
+ ; PML3 record
+ mov rax, rdi
+ shr rax, 30
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add r8, rax
+ mov r9, qword [r8]
+ test r9, r9
+ jz .next
+ and r9w, STATIC_PAGE_mask
+
+ ; PML2 record
+ mov rax, rdi
+ shr rax, 21
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add r9, rax
+ mov r10, qword [r9]
+ test r10, r10
+ jz .next
+ and r10w, STATIC_PAGE_mask
+
+ ; PML1 record
+ mov rax, rdi
+ shr rax, 12
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add r10, rax
+ mov rax, qword [r10]
+ test rax, rax
+ jz .next
+ test ax, KERNEL_PAGE_FLAG_virtual
+ jz .next
+
+ ; only detach a page shared with the expected kernel backing
+ mov rdx, rax
+ and dx, STATIC_PAGE_mask
+ cmp rdx, rsi
+ jne .next
+
+ mov qword [r10], STATIC_EMPTY
+ invlpg [rdi]
+
+.next:
+ add rdi, STATIC_PAGE_SIZE_byte
+ add rsi, STATIC_PAGE_SIZE_byte
+ dec rcx
+ jmp .page
+
+.done:
+ ; restore the original registers
+ pop r11
+ pop r10
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rax
+
+ ; return from the procedure
+ ret
+
+ macro_debug "kernel_page_unmap_virtual"
 
 ; input:
 ;	rax - address of the physical area to describe in the page tables
@@ -1311,13 +1415,12 @@ kernel_page_purge_safe:
  test rdi, rdi
  jz .advance
 
- ; clear the flags of the table pointer
+ ; clear the parent record first, then detach and release the tree
+ mov rdi, qword [r11]
  and di, STATIC_PAGE_mask
+ mov qword [r11], STATIC_EMPTY
  mov ecx, 0x03 ; start at the PML3 level
  call kernel_page_purge_tree
-
- ; the tree is gone, drop the PML4 record too
- mov qword [r11], STATIC_EMPTY
 
 .advance:
  add r11, STATIC_QWORD_SIZE_byte
@@ -1370,25 +1473,25 @@ kernel_page_purge_service:
  jz .release_pml2
  and r8w, STATIC_PAGE_mask
 
- ; release the PML1 table
+ ; clear the parent record, then release the PML1 table
+ mov qword [rcx], STATIC_EMPTY
  mov rdi, r8
  call kernel_memory_release_page
  lock dec qword [rel kernel_page_paged_count]
- mov qword [rcx], STATIC_EMPTY
 
 .release_pml2:
- ; release the PML2 table
+ ; clear the parent record, then release the PML2 table
+ mov qword [rdx], STATIC_EMPTY
  mov rdi, rcx
  call kernel_memory_release_page
  lock dec qword [rel kernel_page_paged_count]
- mov qword [rdx], STATIC_EMPTY
 
 .release_pml3:
- ; release the PML3 table
+ ; clear the parent record, then release the PML3 table
+ mov qword [rbx], STATIC_EMPTY
  mov rdi, rdx
  call kernel_memory_release_page
  lock dec qword [rel kernel_page_paged_count]
- mov qword [rbx], STATIC_EMPTY
 
 .done:
  pop r8
@@ -1433,15 +1536,17 @@ kernel_page_purge_tree:
  test ax, KERNEL_PAGE_FLAG_virtual
  jnz .next
 
- ; release the mapped page
+ ; release the mapped page after clearing its record
  and ax, STATIC_PAGE_mask
+ mov qword [rbx + rsi * STATIC_QWORD_SIZE_byte], STATIC_EMPTY
  mov rdi, rax
  call kernel_memory_release_page
  jmp .next
 
 .descend:
- ; clear the flags of the next table pointer and release it together with its children
+ ; clear the parent record before releasing the child table
  and ax, STATIC_PAGE_mask
+ mov qword [rbx + rsi * STATIC_QWORD_SIZE_byte], STATIC_EMPTY
  mov rdi, rax
  mov ecx, r8d
  dec ecx

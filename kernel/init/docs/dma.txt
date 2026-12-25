@@ -1,0 +1,19 @@
+ISA DMA INIT
+File: kernel/init/dma.asm
+
+OVERVIEW
+Boot-time entry point for the ISA DMA controller driver. Included in
+kernel_init after init/memory.asm and before init/stream.asm.
+
+FLOW
+kernel_init_dma:
+  1. call driver_dma_init to master-clear both 8237A controllers,
+     clear driver_dma_owner_mask, and configure channel 4 in cascade
+     mode unmasked.
+  2. call driver_dma_selftest to check invalid channel rejection,
+     double acquire, buffer validation, and register readback.
+  3. if CF is clear, return. Otherwise load kernel_init_string_error_dma
+     into RSI and call kernel_panic.
+
+See kernel/driver/docs/dma.txt for controller details, transfer limits,
+and the driver API.

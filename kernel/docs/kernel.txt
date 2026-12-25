@@ -25,20 +25,21 @@ kernel_init includes these steps in order:
   1. serial   - COM1 at 115200 baud, 8N1, FIFO
   2. video    - save framebuffer address, size, width, height, scanline
   3. memory   - parse the memory map and build the page bitmap
-  4. stream   - pipe table and default output pipe
-  5. acpi     - find RSDP/XSDP, RSDT/XSDT, MADT; collect CPU and IO-APIC info
-  6. page     - build the kernel PML4 and map RAM, stack, video, APIC, IO-APIC
-  7. library  - map build/library at LIBRARY_BASE_address
-  8. gdt      - GDT, ring 0/3 selectors, and one TSS per CPU
-  9. idt      - exceptions (0-31), syscall gate 0x40, spurious vector 0xFF
- 10. rtc      - 1024 Hz RTC periodic interrupt and STI
- 11. ps2      - mouse on IRQ 12, then keyboard on IRQ 1
- 12. ipc      - allocate the IPC message pool
- 13. vfs      - root knot, /bin /etc /dev /var, and 13 preloaded files
- 14. storage  - find the IDE controller and add /dev/hd* block knots
- 15. network  - detect i82540EM and allocate network tables if present
- 16. task     - task queue, active task list, kernel task, APIC timer vector
- 17. services - start gc, wm, gui, tx, network, http as kernel tasks
+  4. dma      - initialise both ISA DMA controllers and run the DMA selftest
+  5. stream   - pipe table and default output pipe
+  6. acpi     - find RSDP/XSDP, RSDT/XSDT, MADT; collect CPU and IO-APIC info
+  7. page     - build the kernel PML4 and map RAM, stack, video, APIC, IO-APIC
+  8. library  - map build/library at LIBRARY_BASE_address
+  9. gdt      - GDT, ring 0/3 selectors, and one TSS per CPU
+ 10. idt      - exceptions (0-31), syscall gate 0x40, spurious vector 0xFF
+ 11. rtc      - 1024 Hz RTC periodic interrupt and STI
+ 12. ps2      - mouse on IRQ 12, then keyboard on IRQ 1
+ 13. ipc      - allocate the IPC message pool
+ 14. vfs      - root knot, /bin /etc /dev /var, and 13 preloaded files
+ 15. storage  - find the IDE controller and add /dev/hd* block knots
+ 16. network  - detect i82540EM and allocate network tables if present
+ 17. task     - task queue, active task list, kernel task, APIC timer vector
+ 18. services - start gc, wm, gui, tx, network, http as kernel tasks
 
 After those steps init calls kernel_init_apic, sets TICR to
 DRIVER_RTC_Hz (1024 Hz), sends an APIC EOI, and includes
@@ -84,7 +85,8 @@ The kernel image pulls in:
   kernel/panic.asm, kernel/task.asm, kernel/vfs.asm, kernel/service.asm,
   kernel/sleep.asm, kernel/stream.asm
   kernel/driver/network/i82540em.asm, kernel/driver/pci.asm,
-  kernel/driver/ps2.asm, kernel/driver/rtc.asm, kernel/driver/serial.asm
+  kernel/driver/ps2.asm, kernel/driver/rtc.asm, kernel/driver/serial.asm,
+  kernel/driver/dma.asm
   kernel/debug.asm
   kernel/driver/storage/ide.asm
   kernel/service/gc.asm, gui.asm, http.asm, network.asm, tx.asm, wm.asm

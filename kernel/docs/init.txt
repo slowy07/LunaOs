@@ -34,25 +34,27 @@ kernel_init runs these steps in order:
   1. serial   - initialize COM1 for stdlog
   2. video    - read the VESA mode info block and save framebuffer state
   3. memory   - build the physical page bitmap from the memory map
-  4. stream   - allocate the pipe table and default output stream
-  5. acpi     - find RSDP/XSDP, RSDT/XSDT, and MADT; collect CPUs and IO-APICs
-  6. page     - build the kernel PML4 and map RAM, stack, video, APIC, IO-APIC
-  7. library  - map the support library at LIBRARY_BASE_address
-  8. gdt      - build GDT, ring 0/3 segments, and per-CPU TSS descriptors
-  9. idt      - install exception, IRQ, syscall 0x40, and spurious handlers
- 10. rtc      - set the RTC to 1024 Hz, connect IRQ 8, and enable interrupts
- 11. ps2      - configure the mouse and keyboard and connect IRQ 12 and IRQ 1
- 12. ipc      - allocate and link the IPC message pool
- 13. vfs      - build the root, /bin /etc /dev /var, and preload 13 files
- 14. storage  - find the IDE controller, enumerate drives, add /dev/hd* knots
- 15. network  - detect i82540EM and allocate port/stack tables when present
- 16. task     - build the task queue, active CPU list, and per-CPU idle
+  4. dma      - initialise ISA DMA controllers and run the boot selftest
+  5. stream   - allocate the pipe table and default output stream
+  6. acpi     - find RSDP/XSDP, RSDT/XSDT, and MADT; collect CPUs and IO-APICs
+  7. page     - build the kernel PML4 and map RAM, stack, video, APIC, IO-APIC
+  8. library  - map the support library at LIBRARY_BASE_address
+  9. gdt      - build GDT, ring 0/3 segments, and per-CPU TSS descriptors
+ 10. idt      - install exception, IRQ, syscall 0x40, and spurious handlers
+ 11. rtc      - set the RTC to 1024 Hz, connect IRQ 8, and enable interrupts
+ 12. ps2      - configure the mouse and keyboard and connect IRQ 12 and IRQ 1
+ 13. ipc      - allocate and link the IPC message pool
+ 14. vfs      - build the root, /bin /etc /dev /var, and preload 13 files
+ 15. storage  - find the IDE controller, enumerate drives, add /dev/hd* knots
+ 16. network  - detect i82540EM and allocate port/stack tables when present
+ 17. task     - build the task queue, active CPU list, and per-CPU idle
                owner list, add the kernel task, and mount kernel_task on
                the APIC timer vector
- 17. services - start gc, wm, gui, tx, network, and http as kernel tasks
+ 18. services - start gc, wm, gui, tx, network, and http as kernel tasks
 
 The storage and network steps are optional. If no matching PCI device
-is found, they just return.
+is found, they just return. DMA init fails boot if the selftest does
+not pass.
 
 AFTER THE SERVICES
 kernel_init calls kernel_init_apic, writes DRIVER_RTC_Hz to TICR, and
@@ -95,4 +97,5 @@ jump and runs kernel/init/ap.asm:
 
 ERROR HANDLING
 Init modules jump to kernel_panic or kernel_panic_memory on fatal
-errors. A few checks, like the PS/2 reset ACK, stop at jmp $ directly.
+errors. DMA init calls kernel_panic if driver_dma_selftest fails. A few
+checks, like the PS/2 reset ACK, stop at jmp $ directly.

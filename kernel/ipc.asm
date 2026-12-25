@@ -58,6 +58,9 @@ kernel_ipc_insert:
  call kernel_memory_alloc_page
  jc .error
 
+ ; clear the page so bytes beyond the payload cannot leak stale kernel memory
+ call kernel_page_drain
+
  ; copy the payload into the IPC owned page
  mov r8, rdi
  mov r9, rcx
@@ -289,10 +292,25 @@ kernel_ipc_receive:
 
  ; pass the message into the area of the process
  mov rsi, rdx
- mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte * 0x06] ; caller destination
+ mov rbx, qword [rsp + STATIC_QWORD_SIZE_byte * 0x06] ; caller destination
+ mov rdi, rbx
  mov ecx, KERNEL_IPC_STRUCTURE.SIZE
  rep movsb
 
+ ; owned payloads are only handed to services, never exposed as raw pointers to user processes
+ cmp byte [rdx + KERNEL_IPC_STRUCTURE_flag_owned], KERNEL_IPC_FLAG_set
+ jne .entry_release
+
+ call kernel_task_active
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ jnz .entry_release
+
+ mov qword [rbx + KERNEL_IPC_STRUCTURE.pointer], STATIC_EMPTY
+ mov byte [rbx + KERNEL_IPC_STRUCTURE_flag_owned], KERNEL_IPC_FLAG_clear
+ mov rdi, qword [rdx + KERNEL_IPC_STRUCTURE.pointer]
+ call kernel_memory_release_page
+
+.entry_release:
  ; release the entry on the list
  mov qword [rdx + KERNEL_IPC_STRUCTURE.ttl], STATIC_EMPTY
  mov byte [rdx + KERNEL_IPC_STRUCTURE_flag_owned], KERNEL_IPC_FLAG_clear

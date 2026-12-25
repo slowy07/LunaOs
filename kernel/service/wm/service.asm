@@ -185,6 +185,9 @@ kernel_wm_irq:
  call kernel_memory_alloc
  jc .window_create_fail
 
+ ; clear the object space before it is exposed to the process
+ call kernel_page_drain_few
+
  ; preserve the pointer to the kernel space
  mov qword [rsp + STATIC_QWORD_SIZE_byte * 0x00], rdi
 

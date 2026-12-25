@@ -14,8 +14,8 @@ LAYOUT IN FILE ORDER
   AP count and highest APIC ID counters
   kernel_init_services_list (6 services + terminator)
   kernel_init_vfs_directory_structure (4 directories + terminator)
-  kernel_init_vfs_files (13 files + terminator)
-  incbin data for 11 apps, hostname, welcome.txt, boot, library
+  kernel_init_vfs_files (14 files + terminator)
+  incbin data for 12 apps, hostname, welcome.txt, boot, library
 
 STRINGS
   kernel_init_string_name / _end
@@ -85,7 +85,7 @@ Each entry uses KERNEL_INIT_STRUCTURE_VFS_FILE:
   +0x13  .path                 path bytes
 The fixed header is 19 bytes. The table ends with a zero qword.
 
-13 entries, in order:
+14 entries, in order:
   1  /bin/shell       build/shell        user full, group/other exec
   2  /bin/hello       build/hello        same
   3  /bin/tm          build/tm           same
@@ -97,11 +97,12 @@ The fixed header is 19 bytes. The table ends with a zero qword.
   9  /bin/calculator  build/calculator   same
  10  /bin/tetris      build/tetris       same
  11  /bin/fetch       build/fetch        same
- 12  /etc/hostname    fs/etc/hostname    user/other read
- 13  /var/welcome.txt fs/var/welcome.txt user/other read
+ 12  /bin/beep        build/beep         same
+ 13  /etc/hostname    fs/etc/hostname    user/other read
+ 14  /var/welcome.txt fs/var/welcome.txt user/other read
 
 The data labels are kernel_init_vfs_file_<name> and
-kernel_init_vfs_file_<name>_end. The first 11 use incbin "build/<name>".
+kernel_init_vfs_file_<name>_end. The first 12 use incbin "build/<name>".
 The last two use incbin from fs/.
 
 EMBEDDED IMAGES

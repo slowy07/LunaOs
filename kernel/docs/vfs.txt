@@ -203,7 +203,7 @@ It then walks kernel_init_vfs_files. Each entry is:
   +0x13 .path          path bytes
 Init resolves the parent, touches a regular file, and appends the data.
 
-Preloaded files: 11 apps in /bin (shell, hello, tm, console, ls, cat,
-lulu, redia, calculator, tetris, fetch), plus /etc/hostname and
+Preloaded files: 12 apps in /bin (shell, hello, tm, console, ls, cat,
+lulu, redia, calculator, tetris, fetch, beep), plus /etc/hostname and
 /var/welcome.txt. kernel/init/storage.asm adds /dev/hd[a-d] block knots
 when IDE drives are found and stores their byte size in .size.

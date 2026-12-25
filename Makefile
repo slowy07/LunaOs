@@ -4,7 +4,7 @@
 WIDTH  = 1920
 HEIGHT = 1080
 
-APPS = fetch free init wello cat console hello ls lulu redia shell calculator tetris tm
+APPS = fetch free init wello cat console hello ls lulu redia shell calculator tetris tm beep
 
 # Every nasm target incbin's or %include's other sources, and none of the rules
 # below could track that chain. One glob makes any source edit rebuild anything
@@ -32,11 +32,11 @@ build/library: kernel/library.asm $(ALL_ASM) | build
 build/boot: kernel/init/boot.asm $(ALL_ASM) | build
 	nasm -f bin $< -o $@
 
-# The kernel embeds all eleven upstream applications, boot, library and the two
+# The kernel embeds all twelve upstream applications, boot, library and the two
 # files under fs/ as its initial VFS image, so every one of them is a real
 # prerequisite. Upstream's shell script built them in a fixed order and never
 # had to declare this; the dependency has to be stated here.
-KERNEL_VFS_APPS = fetch shell hello tm console ls cat lulu redia calculator tetris
+KERNEL_VFS_APPS = fetch shell hello tm console ls cat lulu redia calculator tetris beep
 KERNEL_VFS_DEPS = $(addprefix build/,$(KERNEL_VFS_APPS)) build/boot build/library \
                   fs/etc/hostname fs/var/welcome.txt
 

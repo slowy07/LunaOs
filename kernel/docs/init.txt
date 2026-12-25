@@ -45,7 +45,7 @@ kernel_init runs these steps in order:
  12. ps2      - configure the mouse and keyboard and connect IRQ 12 and IRQ 1
  13. sb16     - detect a Sound Blaster 16, connect IRQ 5, and verify DMA playback
  14. ipc      - allocate and link the IPC message pool
- 15. vfs      - build the root, /bin /etc /dev /var, and preload 13 files
+ 15. vfs      - build the root, /bin /etc /dev /var, and preload 14 files
  16. storage  - find the IDE controller, enumerate drives, add /dev/hd* knots
  17. network  - detect i82540EM and allocate port/stack tables when present
  18. task     - build the task queue, active CPU list, and per-CPU idle

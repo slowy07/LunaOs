@@ -21,8 +21,11 @@ DRIVER_SB16_DSP_output_8bit_single equ 0x14
 
 DRIVER_SB16_SAMPLE_RATE_Hz equ 8000
 DRIVER_SB16_TIMEOUT_ticks equ DRIVER_RTC_Hz * 4
+DRIVER_SB16_PRESENT_yes equ 0x01
 
 driver_sb16_irq_count dq STATIC_EMPTY
+driver_sb16_present db STATIC_EMPTY
+ align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
 driver_sb16_selftest_result dq STATIC_MAX_unsigned
 
 ; hardware interrupt handler on IRQ 5
@@ -113,10 +116,12 @@ driver_sb16_init:
  cmp al, 0xAA
  jne .error
 
+ mov byte [rel driver_sb16_present], DRIVER_SB16_PRESENT_yes
  clc
  jmp .restore
 
 .error:
+ mov byte [rel driver_sb16_present], STATIC_EMPTY
  stc
 
 .restore:
@@ -142,16 +147,20 @@ driver_sb16_play:
  push r9
  push r10
 
+ ; refuse playback when no card passed the DSP reset
+ cmp byte [rel driver_sb16_present], STATIC_EMPTY
+ je .error
+
  mov r8, rsi
  mov r9, rcx
-
- ; reset the completion counter before starting the transfer
- mov qword [rel driver_sb16_irq_count], STATIC_EMPTY
 
  ; claim the 8-bit DMA channel used by the Sound Blaster 16
  mov al, DRIVER_SB16_DMA_channel
  call driver_dma_acquire
  jc .error
+
+ ; reset the completion counter only after owning the channel
+ mov qword [rel driver_sb16_irq_count], STATIC_EMPTY
 
  ; program the DMA channel for memory-to-device transfer
  mov al, DRIVER_SB16_DMA_channel

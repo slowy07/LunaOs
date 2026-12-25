@@ -17,7 +17,7 @@ make run-qemu # builds and boots QEMU (16 MiB RAM, 2 CPUs, 1920x1080)
 make debug    # builds and starts QEMU paused for gdb
 ```
 
-The Makefile assembles the boot sector, stage 2, kernel, support library, and the eleven apps embedded in the kernel's initial VFS. Everything goes into one 1 MiB disk image.
+The Makefile assembles the boot sector, stage 2, kernel, support library, and the twelve apps embedded in the kernel's initial VFS. Everything goes into one 1 MiB disk image.
 
 To test the network stack and HTTP service, boot with a NIC and a host port forward (the guest IP is 10.0.0.64):
 
@@ -62,7 +62,7 @@ Module docs live in a `docs/` directory next to the code they describe.
 
 ## Applications
 
-The initial VFS image includes these `/bin` apps: calculator, cat, console, fetch, hello, lulu, ls, redia, shell, tetris, tm. It also has `/etc/hostname` and `/var/welcome.txt`.
+The initial VFS image includes these `/bin` apps: beep, calculator, cat, console, fetch, hello, lulu, ls, redia, shell, tetris, tm. It also has `/etc/hostname` and `/var/welcome.txt`.
 
 ## Key Systems
 
@@ -76,6 +76,7 @@ The initial VFS image includes these `/bin` apps: calculator, cat, console, fetc
 | Scheduling | Round-robin scheduler on the 1024 Hz APIC timer, with per-task flags for active, closed, service, processing, secured, and thread |
 | APIC / SMP | Local APIC timer, IO-APIC routing, SMP bring-up through a real-mode trampoline, IPI startup, per-CPU GDT TSS entries |
 | Drivers | PS/2 keyboard and mouse, RTC, PCI, IDE ATA/ATAPI, Intel 82540EM NIC, ISA DMA (kernel-only), Sound Blaster 16 ISA DMA playback selftest |
+| Audio | Sound Blaster 16 8-bit mono PCM playback at 8000 Hz through kernel-only ISA DMA; `AUDIO` syscall and `/bin/beep` |
 | Network | 82540EM TX/RX rings and interrupts plus ARP, IPv4, ICMP, TCP, and HTTP on port 80 |
 | IPC | Message pools shared by apps and window manager events |
 | Streams | Per-task input/output streams with reference counts; GC releases closed task streams and cleans up failed launches |

@@ -54,8 +54,11 @@ KERNEL_SERVICE_SYSTEM equ 0x0004
   0x0004  memory  (page statistics)
   0x0104  time    (microtime ticks since boot)
 
+KERNEL_SERVICE_AUDIO equ 0x0005
+  0x0005  play    (play 8-bit mono PCM through the Sound Blaster 16)
+
 There are no VIDEO or KEYBOARD syscall classes. Video and PS/2 are
-kernel-internal code.
+kernel-internal code. Audio playback goes through AUDIO.
 
 DISPATCH
 kernel_service saves RBP and RAX, clears DF, then checks AL:
@@ -64,6 +67,7 @@ kernel_service saves RBP and RAX, clears DF, then checks AL:
                     handler. Unknown AX -> error.
   VFS     (0x03) -> .vfs, checks exist, touch, dir, read, write, remove.
   SYSTEM  (0x04) -> .system, checks memory and time.
+  AUDIO   (0x05) -> .audio, checks play.
   Anything else  -> error.
 
 RETURN FLAGS
@@ -241,3 +245,15 @@ SYSTEM FUNCTIONS
 
   time
     Output: RAX = driver_rtc_microtime (1024 ticks per second)
+
+AUDIO FUNCTIONS
+  play
+    Input:  RCX = byte count (1..4096), RSI = process buffer of unsigned
+            8-bit mono PCM samples at 8000 Hz
+    Output: CF = 0 on success, CF = 1 if no SB16 is present, the size is
+            invalid, memory allocation fails, or playback fails
+    Allocates one kernel page with kernel_memory_alloc_page, copies the
+    samples from process memory, and calls driver_sb16_play, which blocks
+    until the single-cycle DMA transfer completes or times out. The page
+    is released before returning. Playback is not queued; a second
+    process calling play while DMA channel 1 is busy gets CF = 1.

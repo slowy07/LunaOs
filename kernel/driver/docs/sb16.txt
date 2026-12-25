@@ -5,8 +5,10 @@ OVERVIEW
 Kernel-internal Sound Blaster 16 client that exercises ISA DMA channel
 1 through driver_dma_*. It is intentionally small: fixed legacy base
 0x220, IRQ 5, 8-bit mono unsigned PCM at 8000 Hz, single-cycle output
-only. There is no mixer, volume, 16-bit, recording, auto-init, service,
-or userspace API yet.
+only. There is no mixer, volume, 16-bit, recording, auto-init, or
+asynchronous playback queue yet. Userspace reaches playback through the
+AUDIO syscall (see kernel/docs/service.txt); /bin/beep plays an 800 Hz
+tone.
 
 PORTS
   base 0x220
@@ -37,10 +39,16 @@ programmed. On completion or timeout the channel is masked and released.
 
 FUNCTIONS
 
+driver_sb16_present
+  Byte flag, nonzero after driver_sb16_init sees the 0xAA reset answer.
+  Cleared when reset fails. driver_sb16_play and the AUDIO syscall check
+  it so a missing card fails immediately instead of waiting for timeout.
+
 driver_sb16_init
   Output: CF set if no card answered the DSP reset.
   Asserts and releases the DSP reset at port 0x226, polls read status
-  bit 7 at 0x22E, and requires 0xAA from the DSP read port 0x22A.
+  bit 7 at 0x22E, and requires 0xAA from the DSP read port 0x22A. Sets
+  driver_sb16_present on success and clears it on failure.
 
 driver_sb16_write
   Internal helper. Input: AL = byte to write. Polls write status at
@@ -49,7 +57,8 @@ driver_sb16_write
 
 driver_sb16_play
   Input: RSI = kernel physical buffer address, RCX = length in bytes.
-  Output: CF set on DMA setup, timeout, or release failure.
+  Output: CF set if no card is present or DMA setup, timeout, or
+  release fails.
   Acquires and prepares DMA channel 1, turns the speaker on, programs
   the sample rate to 8000 Hz, issues command 0x14 with length - 1, and
   starts the channel. Waits for driver_sb16_irq_count with a 4096-tick
@@ -69,4 +78,6 @@ Under QEMU, attach -device sb16 with the default 0x220/IRQ 5/DMA 1
 settings and an audio backend such as:
   -audiodev wav,id=aud0,path=sb16.wav -device sb16,audiodev=aud0
 With no sb16 device attached, driver_sb16_init returns CF set and boot
-continues without running the selftest.
+continues without running the selftest. The selftest plays a 440 Hz
+square wave; /bin/beep plays an 800 Hz square wave through the AUDIO
+syscall, so a WAV capture contains both tones.

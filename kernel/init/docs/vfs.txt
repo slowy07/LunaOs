@@ -3,7 +3,7 @@ File: kernel/init/vfs.asm
 
 OVERVIEW
 Builds the initial in-memory VFS during boot. It creates the root knot
-and directory page, adds /bin, /etc, /dev, and /var, then loads 11
+and directory page, adds /bin, /etc, /dev, and /var, then loads 12
 applications plus /etc/hostname and /var/welcome.txt from embedded data.
 
 FILE TABLE ENTRY
@@ -45,7 +45,8 @@ allocation helpers have enough memory.
 
 PRELOADED FILES
   /bin/shell, /bin/hello, /bin/tm, /bin/console, /bin/ls, /bin/cat,
-  /bin/lulu, /bin/redia, /bin/calculator, /bin/tetris, /bin/fetch
+  /bin/lulu, /bin/redia, /bin/calculator, /bin/tetris, /bin/fetch,
+  /bin/beep
   /etc/hostname
   /var/welcome.txt
 

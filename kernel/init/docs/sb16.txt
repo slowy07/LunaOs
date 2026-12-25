@@ -11,7 +11,7 @@ FLOW
 kernel_init_sb16:
   1. call driver_sb16_init to reset the DSP and check for 0xAA.
      CF means no card answered, so init returns and leaves the selftest
-     result at its skipped marker.
+     result at its skipped marker. On success driver_sb16_present is set.
   2. mount driver_sb16 on KERNEL_IDT_IRQ_offset + DRIVER_SB16_IRQ_number.
   3. connect DRIVER_SB16_IO_APIC_register on the I/O APIC for IRQ 5.
   4. call driver_sb16_selftest. It allocates one page, fills 4096 bytes

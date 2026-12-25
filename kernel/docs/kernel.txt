@@ -36,7 +36,7 @@ kernel_init includes these steps in order:
  12. ps2      - mouse on IRQ 12, then keyboard on IRQ 1
  13. sb16     - detect Sound Blaster 16 and verify DMA playback if present
  14. ipc      - allocate the IPC message pool
- 15. vfs      - root knot, /bin /etc /dev /var, and 13 preloaded files
+ 15. vfs      - root knot, /bin /etc /dev /var, and 14 preloaded files
  16. storage  - find the IDE controller and add /dev/hd* block knots
  17. network  - detect i82540EM and allocate network tables if present
  18. task     - task queue, active task list, kernel task, APIC timer vector

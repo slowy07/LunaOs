@@ -41,6 +41,10 @@ kernel_service:
  cmp al, KERNEL_SERVICE_SYSTEM
  je .system ; yes
 
+ ; the audio handler?
+ cmp al, KERNEL_SERVICE_AUDIO
+ je .audio ; yes
+
 .error:
  ; flag, error
  stc
@@ -1342,3 +1346,81 @@ kernel_service:
  jmp kernel_service.end
 
  macro_debug "kernel_service.system_time"
+
+.audio:
+ ; play a block of PCM samples through the Sound Blaster 16
+ cmp ax, KERNEL_SERVICE_AUDIO_play
+ je .audio_play ; yes
+
+ ; no handling of the subprocedure
+ jmp kernel_service.error
+
+.audio_play:
+ ; input:
+ ;	rcx - number of samples in Bytes (1...STATIC_PAGE_SIZE_byte)
+ ;	rsi - pointer to 8-bit unsigned mono PCM at 8000 Hz
+ ; output:
+ ;	CF flag, set if the card is missing, the size is invalid, or playback failed
+ ; preserve the original registers
+ push rbx
+ push rdi
+ push rsi
+ push r8
+ push r12
+
+ ; validate the buffer size
+ test rcx, rcx
+ jz .audio_play_error
+ cmp rcx, STATIC_PAGE_SIZE_byte
+ ja .audio_play_error
+
+ ; is a Sound Blaster 16 available?
+ cmp byte [rel driver_sb16_present], STATIC_EMPTY
+ je .audio_play_error
+
+ ; remember the source pointer and length
+ mov r12, rsi
+ mov rbx, rcx
+
+ ; allocate a kernel page for the DMA buffer
+ call kernel_memory_alloc_page
+ jc .audio_play_error
+ push rdi
+
+ ; copy the samples from the process buffer
+ mov rsi, r12
+ mov rcx, rbx
+ rep movsb
+
+ ; play the samples through the SB16 driver
+ mov rsi, qword [rsp]
+ mov rcx, rbx
+ call driver_sb16_play
+ setc r12b
+
+ ; release the temporary page
+ pop rdi
+ call kernel_memory_release_page
+ jc .audio_play_error
+
+ ; report the playback status
+ test r12b, r12b
+ jnz .audio_play_error
+ clc
+ jmp .audio_play_done
+
+.audio_play_error:
+ stc
+
+.audio_play_done:
+ ; restore the original registers
+ pop r12
+ pop r8
+ pop rsi
+ pop rdi
+ pop rbx
+
+ ; end of the option handling
+ jmp kernel_service.end
+
+ macro_debug "kernel_service.audio_play"

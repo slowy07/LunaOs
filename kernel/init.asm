@@ -53,6 +53,9 @@ kernel_init:
  ; configure the handling of the pointing devices
  %include "kernel/init/ps2.asm"
 
+ ; detect an ISA Sound Blaster 16 and verify DMA playback
+ %include "kernel/init/sb16.asm"
+
  ; prepare the interprocess communication
  %include "kernel/init/ipc.asm"
 

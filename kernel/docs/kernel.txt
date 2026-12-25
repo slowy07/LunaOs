@@ -34,12 +34,13 @@ kernel_init includes these steps in order:
  10. idt      - exceptions (0-31), syscall gate 0x40, spurious vector 0xFF
  11. rtc      - 1024 Hz RTC periodic interrupt and STI
  12. ps2      - mouse on IRQ 12, then keyboard on IRQ 1
- 13. ipc      - allocate the IPC message pool
- 14. vfs      - root knot, /bin /etc /dev /var, and 13 preloaded files
- 15. storage  - find the IDE controller and add /dev/hd* block knots
- 16. network  - detect i82540EM and allocate network tables if present
- 17. task     - task queue, active task list, kernel task, APIC timer vector
- 18. services - start gc, wm, gui, tx, network, http as kernel tasks
+ 13. sb16     - detect Sound Blaster 16 and verify DMA playback if present
+ 14. ipc      - allocate the IPC message pool
+ 15. vfs      - root knot, /bin /etc /dev /var, and 13 preloaded files
+ 16. storage  - find the IDE controller and add /dev/hd* block knots
+ 17. network  - detect i82540EM and allocate network tables if present
+ 18. task     - task queue, active task list, kernel task, APIC timer vector
+ 19. services - start gc, wm, gui, tx, network, http as kernel tasks
 
 After those steps init calls kernel_init_apic, sets TICR to
 DRIVER_RTC_Hz (1024 Hz), sends an APIC EOI, and includes
@@ -86,7 +87,7 @@ The kernel image pulls in:
   kernel/sleep.asm, kernel/stream.asm
   kernel/driver/network/i82540em.asm, kernel/driver/pci.asm,
   kernel/driver/ps2.asm, kernel/driver/rtc.asm, kernel/driver/serial.asm,
-  kernel/driver/dma.asm
+  kernel/driver/dma.asm, kernel/driver/sb16.asm
   kernel/debug.asm
   kernel/driver/storage/ide.asm
   kernel/service/gc.asm, gui.asm, http.asm, network.asm, tx.asm, wm.asm

@@ -44,6 +44,7 @@ kernel:
  %include "kernel/driver/rtc.asm"
  %include "kernel/driver/serial.asm"
  %include "kernel/driver/dma.asm"
+ %include "kernel/driver/sb16.asm"
  %include "kernel/debug.asm"
  %include "kernel/driver/storage/ide.asm"
  %include "kernel/service/gc.asm"

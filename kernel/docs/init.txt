@@ -43,18 +43,20 @@ kernel_init runs these steps in order:
  10. idt      - install exception, IRQ, syscall 0x40, and spurious handlers
  11. rtc      - set the RTC to 1024 Hz, connect IRQ 8, and enable interrupts
  12. ps2      - configure the mouse and keyboard and connect IRQ 12 and IRQ 1
- 13. ipc      - allocate and link the IPC message pool
- 14. vfs      - build the root, /bin /etc /dev /var, and preload 13 files
- 15. storage  - find the IDE controller, enumerate drives, add /dev/hd* knots
- 16. network  - detect i82540EM and allocate port/stack tables when present
- 17. task     - build the task queue, active CPU list, and per-CPU idle
+ 13. sb16     - detect a Sound Blaster 16, connect IRQ 5, and verify DMA playback
+ 14. ipc      - allocate and link the IPC message pool
+ 15. vfs      - build the root, /bin /etc /dev /var, and preload 13 files
+ 16. storage  - find the IDE controller, enumerate drives, add /dev/hd* knots
+ 17. network  - detect i82540EM and allocate port/stack tables when present
+ 18. task     - build the task queue, active CPU list, and per-CPU idle
                owner list, add the kernel task, and mount kernel_task on
                the APIC timer vector
- 18. services - start gc, wm, gui, tx, network, and http as kernel tasks
+ 19. services - start gc, wm, gui, tx, network, and http as kernel tasks
 
 The storage and network steps are optional. If no matching PCI device
-is found, they just return. DMA init fails boot if the selftest does
-not pass.
+is found, they just return. DMA init fails boot if its selftest does
+not pass. The SB16 step is optional when no card answers the DSP reset,
+but an attached card that fails its DMA playback selftest fails boot.
 
 AFTER THE SERVICES
 kernel_init calls kernel_init_apic, writes DRIVER_RTC_Hz to TICR, and
@@ -97,5 +99,6 @@ jump and runs kernel/init/ap.asm:
 
 ERROR HANDLING
 Init modules jump to kernel_panic or kernel_panic_memory on fatal
-errors. DMA init calls kernel_panic if driver_dma_selftest fails. A few
-checks, like the PS/2 reset ACK, stop at jmp $ directly.
+errors. DMA init calls kernel_panic if driver_dma_selftest fails. SB16
+init calls kernel_panic if an attached card fails its DMA playback
+selftest. A few checks, like the PS/2 reset ACK, stop at jmp $ directly.

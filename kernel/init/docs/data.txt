@@ -30,6 +30,7 @@ STRINGS
     kernel_init_string_error_apic         "Error: APIC not found."
     kernel_init_string_error_ioapic       "Error: I/O APIC not found."
     kernel_init_string_error_dma          "Error: ISA DMA selftest failed."
+    kernel_init_string_error_sb16         "Error: SB16 DMA selftest failed."
 
   Storage path template:
     kernel_init_string_storage_ide_hd_path   "/dev/hd"

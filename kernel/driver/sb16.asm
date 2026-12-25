@@ -1,0 +1,327 @@
+
+; Sound Blaster 16 ISA DMA client
+
+DRIVER_SB16_PORT_base equ 0x0220
+DRIVER_SB16_PORT_dsp_reset equ DRIVER_SB16_PORT_base + 0x06
+DRIVER_SB16_PORT_dsp_read equ DRIVER_SB16_PORT_base + 0x0A
+DRIVER_SB16_PORT_dsp_write equ DRIVER_SB16_PORT_base + 0x0C
+DRIVER_SB16_PORT_dsp_write_status equ DRIVER_SB16_PORT_base + 0x0C
+DRIVER_SB16_PORT_dsp_read_status equ DRIVER_SB16_PORT_base + 0x0E
+
+DRIVER_SB16_IRQ_number equ 0x05
+DRIVER_SB16_IO_APIC_register equ KERNEL_IO_APIC_iowin + (DRIVER_SB16_IRQ_number * 0x02)
+
+DRIVER_SB16_DMA_channel equ 0x01
+DRIVER_SB16_DMA_direction equ DRIVER_DMA_DIRECTION_memory_to_device
+
+DRIVER_SB16_DSP_speaker_on equ 0xD1
+DRIVER_SB16_DSP_stop_8bit equ 0xD0
+DRIVER_SB16_DSP_set_rate equ 0x41
+DRIVER_SB16_DSP_output_8bit_single equ 0x14
+
+DRIVER_SB16_SAMPLE_RATE_Hz equ 8000
+DRIVER_SB16_TIMEOUT_ticks equ DRIVER_RTC_Hz * 4
+
+driver_sb16_irq_count dq STATIC_EMPTY
+driver_sb16_selftest_result dq STATIC_MAX_unsigned
+
+; hardware interrupt handler on IRQ 5
+driver_sb16:
+ ; preserve the original registers
+ push rax
+ push rdx
+
+ ; acknowledge the 8-bit DMA completion interrupt
+ mov dx, DRIVER_SB16_PORT_dsp_read_status
+ in al, dx
+ lock inc qword [rel driver_sb16_irq_count]
+
+ ; tell the LAPIC that the hardware interrupt has been handled
+ mov rax, qword [rel kernel_apic_base_address]
+ mov dword [rax + KERNEL_APIC_EOI_register], STATIC_EMPTY
+
+ ; restore the original registers
+ pop rdx
+ pop rax
+
+ ; return from the hardware interrupt
+ iretq
+
+; input:
+;	al - byte to write to the DSP command/data port
+driver_sb16_write:
+ ; preserve the original registers
+ push rax
+ push rdx
+
+ ; hold the byte while polling the write status
+ mov ah, al
+ mov dx, DRIVER_SB16_PORT_dsp_write_status
+
+.wait:
+ ; wait while the DSP write buffer is busy (bit 7 set)
+ in al, dx
+ test al, 0x80
+ jnz .wait
+
+ ; send the byte to the DSP
+ mov dx, DRIVER_SB16_PORT_dsp_write
+ mov al, ah
+ out dx, al
+
+ ; restore the original registers
+ pop rdx
+ pop rax
+ ret
+
+; output:
+;	CF flag, set if no Sound Blaster 16 answered the DSP reset
+driver_sb16_init:
+ ; preserve the original registers
+ push rax
+ push rcx
+ push rdx
+
+ ; assert and release the DSP reset
+ mov al, 0x01
+ mov dx, DRIVER_SB16_PORT_dsp_reset
+ out dx, al
+
+ ; wait at least 3 microseconds
+ mov ecx, 0x00000004
+.delay:
+ in al, 0x80
+ loop .delay
+
+ xor al, al
+ out dx, al
+
+ ; wait for the reset response
+ mov dx, DRIVER_SB16_PORT_dsp_read_status
+ mov ecx, 0x00010000
+.wait:
+ in al, dx
+ test al, 0x80
+ jnz .answer
+ loop .wait
+ jmp .error
+
+.answer:
+ ; the DSP must report 0xAA after reset
+ mov dx, DRIVER_SB16_PORT_dsp_read
+ in al, dx
+ cmp al, 0xAA
+ jne .error
+
+ clc
+ jmp .restore
+
+.error:
+ stc
+
+.restore:
+ ; restore the original registers
+ pop rdx
+ pop rcx
+ pop rax
+ ret
+
+; input:
+;	rsi - physical buffer address for 8-bit unsigned mono samples
+;	rcx - buffer length in bytes (1..65536)
+; output:
+;	CF flag, set if DMA setup, playback, or completion failed
+driver_sb16_play:
+ ; preserve the original registers
+ push rax
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+ push r9
+ push r10
+
+ mov r8, rsi
+ mov r9, rcx
+
+ ; reset the completion counter before starting the transfer
+ mov qword [rel driver_sb16_irq_count], STATIC_EMPTY
+
+ ; claim the 8-bit DMA channel used by the Sound Blaster 16
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_acquire
+ jc .error
+
+ ; program the DMA channel for memory-to-device transfer
+ mov al, DRIVER_SB16_DMA_channel
+ mov rsi, r8
+ mov rcx, r9
+ mov dl, DRIVER_SB16_DMA_direction
+ call driver_dma_prepare
+ jc .release
+
+ ; enable the speaker
+ mov al, DRIVER_SB16_DSP_speaker_on
+ call driver_sb16_write
+
+ ; program the output sample rate
+ mov al, DRIVER_SB16_DSP_set_rate
+ call driver_sb16_write
+ mov al, DRIVER_SB16_SAMPLE_RATE_Hz >> 8
+ call driver_sb16_write
+ mov al, DRIVER_SB16_SAMPLE_RATE_Hz & 0xFF
+ call driver_sb16_write
+
+ ; start a single-cycle 8-bit DMA output block
+ mov al, DRIVER_SB16_DSP_output_8bit_single
+ call driver_sb16_write
+ mov rax, r9
+ dec rax
+ call driver_sb16_write
+ mov rax, r9
+ dec rax
+ shr rax, STATIC_MOVE_HIGH_TO_AL_shift
+ call driver_sb16_write
+
+ ; unmask only DMA channel 1
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_start
+ jc .release
+
+ ; wait for the DMA completion interrupt with a timeout
+ mov r10, qword [rel driver_rtc_microtime]
+ add r10, DRIVER_SB16_TIMEOUT_ticks
+
+.wait:
+ cmp qword [rel driver_sb16_irq_count], STATIC_EMPTY
+ jne .complete
+ cmp qword [rel driver_rtc_microtime], r10
+ jae .timeout
+ jmp .wait
+
+.complete:
+ ; stop and release the DMA channel
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_stop
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_release
+ jc .error
+ clc
+ jmp .restore
+
+.timeout:
+ ; halt the DSP block and mask the DMA channel
+ mov al, DRIVER_SB16_DSP_stop_8bit
+ call driver_sb16_write
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_stop
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_release
+ jmp .error
+
+.release:
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_release
+
+.error:
+ stc
+
+.restore:
+ ; restore the original registers
+ pop r10
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rax
+ ret
+
+; output:
+;	CF flag, set if the DMA playback check failed
+;	driver_sb16_selftest_result - failing step, or 0 on success
+driver_sb16_selftest:
+ ; preserve the original registers
+ push rax
+ push rbx
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push rbp
+ push r12
+
+ mov qword [rel driver_sb16_selftest_result], STATIC_MAX_unsigned
+
+ ; allocate one page for the square-wave test signal
+ push rbp
+ xor ebp, ebp
+ call kernel_memory_alloc_page
+ pop rbp
+ jc .fail_alloc
+
+ mov r12, rdi
+
+ ; fill one page with an approximately 440 Hz square wave at 8 kHz
+ mov rdi, r12
+ mov ecx, STATIC_PAGE_SIZE_byte
+ mov bl, 0x09
+ mov al, 0xC0
+
+.fill:
+ mov byte [rdi], al
+ inc rdi
+ dec bl
+ jnz .next
+ mov bl, 0x09
+ xor al, 0x80
+
+.next:
+ dec rcx
+ jnz .fill
+
+ ; play the page through DMA channel 1
+ mov rsi, r12
+ mov ecx, STATIC_PAGE_SIZE_byte
+ call driver_sb16_play
+ jc .fail_play
+
+ ; release the test page
+ mov rdi, r12
+ call kernel_memory_release_page
+ jc .fail_release
+
+ mov qword [rel driver_sb16_selftest_result], STATIC_EMPTY
+ clc
+ jmp .restore
+
+.fail_alloc:
+ mov eax, 1
+ jmp .fail
+
+.fail_play:
+ mov rdi, r12
+ call kernel_memory_release_page
+ mov eax, 2
+ jmp .fail
+
+.fail_release:
+ mov eax, 3
+
+.fail:
+ mov qword [rel driver_sb16_selftest_result], rax
+ stc
+
+.restore:
+ ; restore the original registers
+ pop r12
+ pop rbp
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rbx
+ pop rax
+ ret

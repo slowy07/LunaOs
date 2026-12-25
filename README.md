@@ -54,9 +54,11 @@ Module docs live in a `docs/` directory next to the code they describe.
 | `kernel/init/docs/ps2.txt` | PS/2 mouse and keyboard setup |
 | `kernel/init/docs/serial.txt` | COM1 init entry point |
 | `kernel/init/docs/dma.txt` | ISA DMA init and boot selftest entry point |
+| `kernel/init/docs/sb16.txt` | Sound Blaster 16 detection, IRQ setup, and boot DMA selftest |
 | `kernel/service/docs/wm.txt` | Window manager service and window API |
 | `kernel/driver/docs/serial.txt` | COM1 driver |
 | `kernel/driver/docs/dma.txt` | ISA DMA controller driver, channels, and API |
+| `kernel/driver/docs/sb16.txt` | Sound Blaster 16 ISA DMA playback client |
 
 ## Applications
 
@@ -73,7 +75,7 @@ The initial VFS image includes these `/bin` apps: calculator, cat, console, fetc
 | ACPI | RSDP v1/v2 detection, RSDT/XSDT support, MADT parsing for LAPIC and IO-APIC |
 | Scheduling | Round-robin scheduler on the 1024 Hz APIC timer, with per-task flags for active, closed, service, processing, secured, and thread |
 | APIC / SMP | Local APIC timer, IO-APIC routing, SMP bring-up through a real-mode trampoline, IPI startup, per-CPU GDT TSS entries |
-| Drivers | PS/2 keyboard and mouse, RTC, PCI, IDE ATA/ATAPI, Intel 82540EM NIC, ISA DMA (kernel-only) |
+| Drivers | PS/2 keyboard and mouse, RTC, PCI, IDE ATA/ATAPI, Intel 82540EM NIC, ISA DMA (kernel-only), Sound Blaster 16 ISA DMA playback selftest |
 | Network | 82540EM TX/RX rings and interrupts plus ARP, IPv4, ICMP, TCP, and HTTP on port 80 |
 | IPC | Message pools shared by apps and window manager events |
 | Streams | Per-task input/output streams with reference counts; GC releases closed task streams and cleans up failed launches |
@@ -100,6 +102,7 @@ Security reports are covered in [SECURITY.md](SECURITY.md).
 | IDT | [wiki.osdev.org/IDT](https://wiki.osdev.org/IDT) |
 | RTC / CMOS | [wiki.osdev.org/RTC](https://wiki.osdev.org/RTC) |
 | ISA DMA | [wiki.osdev.org/ISA_DMA](https://wiki.osdev.org/ISA_DMA) |
+| Sound Blaster 16 | [wiki.osdev.org/Sound_Blaster_16](https://wiki.osdev.org/Sound_Blaster_16) |
 | SMP | [wiki.osdev.org/SMP](https://wiki.osdev.org/SMP) |
 | IPI | [wiki.osdev.org/IPI](https://wiki.osdev.org/IPI) |
 | Real mode | [wiki.osdev.org/Real_Mode](https://wiki.osdev.org/Real_Mode) |

@@ -1,0 +1,72 @@
+SOUND BLASTER 16 - ISA DMA CLIENT
+File: kernel/driver/sb16.asm
+
+OVERVIEW
+Kernel-internal Sound Blaster 16 client that exercises ISA DMA channel
+1 through driver_dma_*. It is intentionally small: fixed legacy base
+0x220, IRQ 5, 8-bit mono unsigned PCM at 8000 Hz, single-cycle output
+only. There is no mixer, volume, 16-bit, recording, auto-init, service,
+or userspace API yet.
+
+PORTS
+  base 0x220
+  +0x04 mixer index
+  +0x05 mixer data
+  +0x06 DSP reset
+  +0x0A DSP read data
+  +0x0C DSP write command/data and write status
+  +0x0E DSP read status and 8-bit IRQ acknowledge
+
+DSP COMMANDS USED
+  0x14  single-cycle 8-bit DMA output; length low byte, then high byte
+        (length - 1)
+  0x41  set output sample rate; high byte, then low byte
+  0xD0  stop/halt 8-bit DMA output
+  0xD1  speaker on
+
+IRQ AND DMA
+IRQ 5 is mounted by kernel/init/sb16.asm. driver_sb16 reads port 0x22E
+to acknowledge the 8-bit completion interrupt, increments
+driver_sb16_irq_count, sends the Local APIC EOI, and returns with
+IRETQ.
+
+Playback uses DMA channel 1 with DRIVER_DMA_DIRECTION_memory_to_device.
+driver_dma_prepare validates the buffer, leaves the channel masked, and
+driver_dma_start unmasks the channel after the DSP command has been
+programmed. On completion or timeout the channel is masked and released.
+
+FUNCTIONS
+
+driver_sb16_init
+  Output: CF set if no card answered the DSP reset.
+  Asserts and releases the DSP reset at port 0x226, polls read status
+  bit 7 at 0x22E, and requires 0xAA from the DSP read port 0x22A.
+
+driver_sb16_write
+  Internal helper. Input: AL = byte to write. Polls write status at
+  0x22C until bit 7 is clear, then writes AL to 0x22C. Preserves RAX
+  and RDX.
+
+driver_sb16_play
+  Input: RSI = kernel physical buffer address, RCX = length in bytes.
+  Output: CF set on DMA setup, timeout, or release failure.
+  Acquires and prepares DMA channel 1, turns the speaker on, programs
+  the sample rate to 8000 Hz, issues command 0x14 with length - 1, and
+  starts the channel. Waits for driver_sb16_irq_count with a 4096-tick
+  timeout (4 seconds at 1024 Hz). On timeout it sends command 0xD0
+  before stopping and releasing the DMA channel.
+
+driver_sb16_selftest
+  Output: CF set on failure; driver_sb16_selftest_result is the failing
+  step or 0 on success. The skipped/no-card case leaves the result at
+  0xFFFFFFFFFFFFFFFF.
+  Allocates one page with kernel_memory_alloc_page, fills it with a
+  square wave, calls driver_sb16_play for the whole page, and releases
+  the page afterward.
+
+BOOT VALIDATION
+Under QEMU, attach -device sb16 with the default 0x220/IRQ 5/DMA 1
+settings and an audio backend such as:
+  -audiodev wav,id=aud0,path=sb16.wav -device sb16,audiodev=aud0
+With no sb16 device attached, driver_sb16_init returns CF set and boot
+continues without running the selftest.

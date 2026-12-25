@@ -4,6 +4,7 @@ kernel_init_string_name_end:
 
 kernel_init_string_error_memory db "Error: Memory map damaged.", STATIC_SCANCODE_TERMINATOR
 kernel_init_string_error_memory_low db "Error: Not enough memory.", STATIC_SCANCODE_TERMINATOR
+kernel_init_string_error_dma db "Error: ISA DMA selftest failed.", STATIC_SCANCODE_TERMINATOR
 kernel_init_string_error_acpi_header db "Error: RSDP/XSDP not found.", STATIC_SCANCODE_TERMINATOR
 kernel_init_string_error_acpi db "Error: RSDT/XSDT not recognized.", STATIC_SCANCODE_TERMINATOR
 kernel_init_string_error_apic db "Error: APIC not found.", STATIC_SCANCODE_TERMINATOR

@@ -26,6 +26,9 @@ kernel_init:
  ; creation of the binary memory map and marking the kernel in it
  %include "kernel/init/memory.asm"
 
+ ; initialise the ISA DMA controllers
+ %include "kernel/init/dma.asm"
+
  ; create the stream table
  %include "kernel/init/stream.asm"
 

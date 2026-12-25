@@ -1,0 +1,98 @@
+ISA DMA - 8237A COMPATIBLE CONTROLLER DRIVER
+File: kernel/driver/dma.asm
+
+OVERVIEW
+Kernel-internal driver for the two PC/AT ISA DMA controllers. It owns
+the page registers, address/count registers, byte pointer flip-flops,
+mode registers and single-channel mask registers. User processes do
+not use this API. Buffers must be kernel identity-mapped physical
+memory below 16 MiB.
+
+CHANNELS
+Controller 0 (8-bit, ports 0x00-0x0F):
+  channels 0-3. Channel 0 is reserved.
+
+Controller 1 (16-bit, ports 0xC0-0xDF):
+  channels 4-7. Channel 4 is the cascaded link to controller 0 and is
+  reserved for clients. It is programmed in cascade mode (0xC0) and
+  left unmasked during driver_dma_init.
+
+Usable client channels: 1, 2, 3, 5, 6, 7.
+
+TRANSFER LIMITS
+8-bit channels:
+  length 1..65536 bytes
+  count register = length - 1
+  64 KiB physical block, must not cross its boundary
+
+16-bit channels:
+  even address and length, 2..131072 bytes
+  page register = (address >> 16) & 0xFE
+  address register = (address >> 1) & 0xFFFF
+  count register = (length / 2) - 1
+  128 KiB physical block, must not cross its boundary
+
+All channels require the buffer to end at or below 0x01000000.
+Mode direction values:
+  0x04 - device to memory
+  0x08 - memory to device
+Only single mode with address increment and no auto-init is exposed.
+
+REGISTER PORTS
+Chan 0-3 address/count: 0x00/0x01, 0x02/0x03, 0x04/0x05, 0x06/0x07
+Chan 4-7 address/count: 0xC0/0xC2, 0xC4/0xC6, 0xC8/0xCA, 0xCC/0xCE
+Page registers: ch1 0x83, ch2 0x81, ch3 0x82,
+                ch5 0x8B, ch6 0x89, ch7 0x8A
+Controller 0: status/cmd 0x08, mask 0x0A, mode 0x0B,
+              flip-flop 0x0C, master clear 0x0D
+Controller 1: status/cmd 0xD0, mask 0xD4, mode 0xD6,
+              flip-flop 0xD8, master clear 0xDA
+
+Single mask register value: (channel & 3) | bit2
+  bit2 = 1 masks/disables the channel, bit2 = 0 unmasks/enables it.
+
+LOCKING
+driver_dma_semaphore serializes controller access and ownership state.
+macros disable interrupts locally for the short register sequences.
+Device IRQ handlers remain owned by the device drivers; this driver
+has no interrupt handler.
+
+FUNCTIONS
+driver_dma_init
+  Master clear both controllers, clear ownership, set channel 4 to
+  cascade mode and unmask channel 4. All other channels stay masked.
+
+driver_dma_acquire
+  Input: AL = channel
+  Output: CF set if invalid/reserved/already owned.
+  Marks the channel owned; hardware remains masked.
+
+driver_dma_release
+  Input: AL = channel
+  Output: CF set if invalid/not owned.
+  Masks the channel, then clears ownership.
+
+driver_dma_prepare
+  Input: AL = channel, RSI = physical address, RCX = length,
+         DL = direction
+  Output: CF set if validation or ownership fails.
+  Validates the complete request before touching any register, masks
+  the channel, writes page, address, count and mode, and leaves the
+  channel masked.
+
+driver_dma_start
+  Input: AL = channel
+  Output: CF set if invalid/not owned.
+  Unmasks only the target channel.
+
+driver_dma_stop
+  Input: AL = channel
+  Output: CF set if invalid/not owned.
+  Masks only the target channel.
+
+driver_dma_selftest
+  Output: CF set on failure, driver_dma_selftest_result = failing step
+          or 0 on success.
+  Checks channel rejection, ownership, validation limits and register
+  readback for one 8-bit and one 16-bit channel. Called during boot;
+  failure panics instead of continuing.

@@ -13,7 +13,7 @@ LunaOs is a small operating system written in x86-64 assembly. It boots into a g
 
 ```sh
 make          # builds build/luna_disk.raw
-make run-qemu # builds and boots QEMU (16 MiB RAM, 2 CPUs, 1920x1080)
+make run-qemu # builds and boots QEMU (16 MiB RAM, 2 CPUs, 1920x1080, SB16)
 make debug    # builds and starts QEMU paused for gdb
 ```
 
@@ -24,6 +24,7 @@ To test the network stack and HTTP service, boot with a NIC and a host port forw
 ```sh
 qemu-system-x86_64 -drive file=build/luna_disk.raw,media=disk,format=raw \
   -m 16 -smp 2 -rtc base=localtime -display gtk,zoom-to-fit=on \
+  -device sb16 \
   -netdev user,id=n0,net=10.0.0.0/24,host=10.0.0.2,hostfwd=tcp::8080-10.0.0.64:80 \
   -device e1000,netdev=n0
 

@@ -70,11 +70,12 @@ build/luna_disk.raw: disk.asm build/bootsector build/luna_stage2 build/kernel | 
 
 run-qemu: build/luna_disk.raw
 	qemu-system-x86_64 -drive file=build/luna_disk.raw,media=disk,format=raw \
-	  -m 16 -smp 2 -rtc base=localtime -display gtk,zoom-to-fit=on
+	  -m 16 -smp 2 -rtc base=localtime -device sb16 \
+	  -display gtk,zoom-to-fit=on
 
 debug: build/luna_disk.raw
 	qemu-system-x86_64 -drive file=build/luna_disk.raw,media=disk,format=raw \
-	  -m 16 -smp 2 -rtc base=localtime -s -S &
+	  -m 16 -smp 2 -rtc base=localtime -device sb16 -s -S &
 	gdb -x debug.gdb
 
 clean:

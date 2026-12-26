@@ -248,12 +248,17 @@ SYSTEM FUNCTIONS
 
 AUDIO FUNCTIONS
   play
-    Input:  RCX = byte count (1..4096), RSI = process buffer of unsigned
-            8-bit mono PCM samples at 8000 Hz
-    Output: CF = 0 on success, CF = 1 if no SB16 is present, the size is
-            invalid, memory allocation fails, or playback fails
-    Allocates one kernel page with kernel_memory_alloc_page, copies the
-    samples from process memory, and calls driver_sb16_play, which blocks
-    until the single-cycle DMA transfer completes or times out. The page
-    is released before returning. Playback is not queued; a second
-    process calling play while DMA channel 1 is busy gets CF = 1.
+    Input:  RCX = byte count (1..4096), RSI = pointer to the unsigned
+            8-bit mono PCM samples at 8000 Hz in the caller's process
+            software area (allocated with PROCESS_memory_alloc)
+    Output: CF = 0 on success, CF = 1 if no SB16 is present, the size or
+            buffer is invalid, memory allocation fails, or playback fails
+    The range [RSI, RSI + RCX) is validated against the active task's
+    process memory map before any copy; pointers outside the process
+    software area, unallocated pages, and ranges crossing into a free
+    page are rejected. It allocates one kernel page with
+    kernel_memory_alloc_page, copies the samples from process memory, and
+    calls driver_sb16_play, which blocks until the single-cycle DMA
+    transfer completes or times out. The page is released before
+    returning. Playback is not queued; a second process calling play
+    while DMA channel 1 is busy gets CF = 1.

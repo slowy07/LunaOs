@@ -1358,9 +1358,9 @@ kernel_service:
 .audio_play:
  ; input:
  ;	rcx - number of samples in Bytes (1...STATIC_PAGE_SIZE_byte)
- ;	rsi - pointer to 8-bit unsigned mono PCM at 8000 Hz
+ ;	rsi - pointer to 8-bit unsigned mono PCM at 8000 Hz allocated in process memory
  ; output:
- ;	CF flag, set if the card is missing, the size is invalid, or playback failed
+ ;	CF flag, set if the card is missing, the size or buffer is invalid, or playback failed
  ; preserve the original registers
  push rbx
  push rdi
@@ -1374,13 +1374,59 @@ kernel_service:
  cmp rcx, STATIC_PAGE_SIZE_byte
  ja .audio_play_error
 
- ; is a Sound Blaster 16 available?
- cmp byte [rel driver_sb16_present], STATIC_EMPTY
- je .audio_play_error
-
  ; remember the source pointer and length
  mov r12, rsi
  mov rbx, rcx
+
+ ; validate the source buffer against the caller's process map
+ call kernel_task_active
+ test rdi, rdi
+ jz .audio_play_error
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ jnz .audio_play_error
+ mov r8, qword [rdi + KERNEL_TASK_STRUCTURE.map]
+ test r8, r8
+ jz .audio_play_error
+
+ ; the whole buffer must lie inside the process software area
+ mov rax, r12
+ mov rdx, SOFTWARE_BASE_address
+ sub rax, rdx
+ jc .audio_play_error
+ mov rdx, rax
+ add rdx, rbx
+ jc .audio_play_error
+
+ ; every spanned page must be allocated in the process memory map
+ lea rdx, [rdx - 1]
+ shr rax, STATIC_PAGE_SIZE_shift
+ shr rdx, STATIC_PAGE_SIZE_shift
+ cmp rdx, qword [rdi + KERNEL_TASK_STRUCTURE.map_size]
+ jae .audio_play_error
+ sub rdx, rax
+ inc rdx
+ mov rsi, r8
+ mov rcx, rax
+ shr rcx, STATIC_MULTIPLE_BY_64_shift
+ shl rcx, STATIC_MULTIPLE_BY_8_shift
+ add rsi, rcx
+ and eax, STATIC_QWORD_SIZE_byte * 8 - 1
+ mov rcx, rax
+.check_pages:
+ bt qword [rsi], rcx
+ jc .audio_play_error
+ inc rcx
+ cmp rcx, STATIC_QWORD_SIZE_byte * 8
+ jb .same_word
+ xor ecx, ecx
+ add rsi, STATIC_QWORD_SIZE_byte
+.same_word:
+ dec rdx
+ jnz .check_pages
+
+ ; is a Sound Blaster 16 available?
+ cmp byte [rel driver_sb16_present], STATIC_EMPTY
+ je .audio_play_error
 
  ; allocate a kernel page for the DMA buffer
  call kernel_memory_alloc_page

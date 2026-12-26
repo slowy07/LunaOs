@@ -21,6 +21,7 @@ DRIVER_DMA_DIRECTION_device_to_memory equ 0x04
 DRIVER_DMA_DIRECTION_memory_to_device equ 0x08
 
 DRIVER_DMA_MODE_single equ 0x40
+DRIVER_DMA_MODE_auto_init equ 0x10
 
 DRIVER_DMA_CHANNEL_FLAG_valid equ 1
 DRIVER_DMA_CHANNEL_FLAG_word equ 2
@@ -241,7 +242,8 @@ driver_dma_release:
 ;	al - channel number
 ;	rsi - physical buffer address (kernel identity-mapped)
 ;	rcx - transfer length in bytes
-;	dl - direction: device_to_memory or memory_to_device
+;	dl - direction: device_to_memory or memory_to_device,
+;	     optionally ORed with DRIVER_DMA_MODE_auto_init
 ; output:
 ;	CF flag, set if the request is invalid or the channel is not owned
 driver_dma_prepare:
@@ -268,10 +270,14 @@ driver_dma_prepare:
  test byte [rdi + DRIVER_DMA_STRUCTURE_CHANNEL.flags], DRIVER_DMA_CHANNEL_FLAG_valid
  jz .error
 
- ; validate the transfer direction
+ ; validate the transfer direction and optional auto-init flag
  cmp r11b, DRIVER_DMA_DIRECTION_device_to_memory
  je .direction_ok
  cmp r11b, DRIVER_DMA_DIRECTION_memory_to_device
+ je .direction_ok
+ cmp r11b, DRIVER_DMA_DIRECTION_device_to_memory | DRIVER_DMA_MODE_auto_init
+ je .direction_ok
+ cmp r11b, DRIVER_DMA_DIRECTION_memory_to_device | DRIVER_DMA_MODE_auto_init
  jne .error
 
 .direction_ok:
@@ -378,7 +384,7 @@ driver_dma_prepare:
  mov al, bh
  out dx, al
 
- ; write the mode register: single mode, address increment, no auto-init
+ ; write the mode register: single mode, address increment, optional auto-init
  mov eax, r8d
  and eax, 0x03
  or al, DRIVER_DMA_MODE_single
@@ -620,6 +626,20 @@ driver_dma_selftest:
  call driver_dma_release
  jc .fail14
 
+ ; auto-init mode is accepted on an owned 8-bit channel
+ mov al, 0x01
+ call driver_dma_acquire
+ jc .fail24
+ mov al, 0x01
+ mov rsi, 0x00100000
+ mov ecx, 0x00000010
+ mov dl, DRIVER_DMA_DIRECTION_device_to_memory | DRIVER_DMA_MODE_auto_init
+ call driver_dma_prepare
+ jc .fail25
+ mov al, 0x01
+ call driver_dma_release
+ jc .fail26
+
  ; 16-bit channel validation and register readback
  mov al, 0x05
  call driver_dma_acquire
@@ -758,6 +778,15 @@ driver_dma_selftest:
  jmp .fail
 .fail23:
  mov eax, 23
+ jmp .fail
+.fail24:
+ mov eax, 24
+ jmp .fail
+.fail25:
+ mov eax, 25
+ jmp .fail
+.fail26:
+ mov eax, 26
  jmp .fail
 
 .fail:

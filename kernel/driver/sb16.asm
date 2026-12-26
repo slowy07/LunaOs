@@ -17,7 +17,13 @@ DRIVER_SB16_DMA_direction equ DRIVER_DMA_DIRECTION_memory_to_device
 DRIVER_SB16_DSP_speaker_on equ 0xD1
 DRIVER_SB16_DSP_stop_8bit equ 0xD0
 DRIVER_SB16_DSP_set_rate equ 0x41
+DRIVER_SB16_DSP_set_block_size equ 0x48
 DRIVER_SB16_DSP_output_8bit_single equ 0x14
+DRIVER_SB16_DSP_output_8bit_autoinit equ 0x1C
+DRIVER_SB16_DSP_exit_autoinit_8bit equ 0xDA
+
+DRIVER_SB16_PLAY_MODE_single equ 0x00
+DRIVER_SB16_PLAY_MODE_autoinit equ 0x01
 
 DRIVER_SB16_SAMPLE_RATE_Hz equ 8000
 DRIVER_SB16_TIMEOUT_ticks equ DRIVER_RTC_Hz * 4
@@ -137,8 +143,50 @@ driver_sb16_init:
 ; output:
 ;	CF flag, set if DMA setup, playback, or completion failed
 driver_sb16_play:
+ ; preserve the original registers modified by the wrapper
+ push rdx
+ push r8
+
+ ; single-cycle playback waits for one completion interrupt
+ mov dl, DRIVER_SB16_PLAY_MODE_single
+ mov r8, 0x01
+ call driver_sb16_play_mode
+
+ ; restore the original registers
+ pop r8
+ pop rdx
+ ret
+
+; input:
+;	rsi - physical buffer address for 8-bit unsigned mono samples
+;	rcx - buffer length in bytes (1..65536)
+;	r8 - number of auto-init DMA block completions to wait for
+; output:
+;	CF flag, set if the mode argument, DMA setup, playback, or completion failed
+driver_sb16_play_autoinit:
+ ; preserve the original register modified by the wrapper
+ push rdx
+
+ ; auto-init playback loops until r8 completion interrupts arrive
+ mov dl, DRIVER_SB16_PLAY_MODE_autoinit
+ call driver_sb16_play_mode
+
+ ; restore the original register
+ pop rdx
+ ret
+
+; internal playback helper
+;	input:
+;		rsi - physical buffer address
+;		rcx - buffer length in bytes
+;		dl - DRIVER_SB16_PLAY_MODE_single or _autoinit
+;		r8 - number of completion interrupts to wait for
+;	output:
+;		CF flag, set on failure
+driver_sb16_play_mode:
  ; preserve the original registers
  push rax
+ push rbx
  push rcx
  push rdx
  push rsi
@@ -146,6 +194,19 @@ driver_sb16_play:
  push r8
  push r9
  push r10
+ push r11
+
+ ; validate the playback mode and target completion count
+ mov bl, dl
+ cmp bl, DRIVER_SB16_PLAY_MODE_single
+ je .mode_ok
+ cmp bl, DRIVER_SB16_PLAY_MODE_autoinit
+ jne .error
+
+.mode_ok:
+ mov r11, r8
+ test r11, r11
+ jz .error
 
  ; refuse playback when no card passed the DSP reset
  cmp byte [rel driver_sb16_present], STATIC_EMPTY
@@ -167,6 +228,11 @@ driver_sb16_play:
  mov rsi, r8
  mov rcx, r9
  mov dl, DRIVER_SB16_DMA_direction
+ cmp bl, DRIVER_SB16_PLAY_MODE_autoinit
+ jne .prepare_dma
+ or dl, DRIVER_DMA_MODE_auto_init
+
+.prepare_dma:
  call driver_dma_prepare
  jc .release
 
@@ -182,8 +248,18 @@ driver_sb16_play:
  mov al, DRIVER_SB16_SAMPLE_RATE_Hz & 0xFF
  call driver_sb16_write
 
+ ; select single-cycle or auto-init output
+ cmp bl, DRIVER_SB16_PLAY_MODE_autoinit
+ je .program_autoinit
+
  ; start a single-cycle 8-bit DMA output block
  mov al, DRIVER_SB16_DSP_output_8bit_single
+ call driver_sb16_write
+ jmp .program_length
+
+.program_autoinit:
+ ; set the auto-init block size before starting the command
+ mov al, DRIVER_SB16_DSP_set_block_size
  call driver_sb16_write
  mov rax, r9
  dec rax
@@ -192,24 +268,46 @@ driver_sb16_play:
  dec rax
  shr rax, STATIC_MOVE_HIGH_TO_AL_shift
  call driver_sb16_write
+ mov al, DRIVER_SB16_DSP_output_8bit_autoinit
+ call driver_sb16_write
+ jmp .start_dma
 
+.program_length:
+ mov rax, r9
+ dec rax
+ call driver_sb16_write
+ mov rax, r9
+ dec rax
+ shr rax, STATIC_MOVE_HIGH_TO_AL_shift
+ call driver_sb16_write
+
+.start_dma:
  ; unmask only DMA channel 1
  mov al, DRIVER_SB16_DMA_channel
  call driver_dma_start
  jc .release
 
- ; wait for the DMA completion interrupt with a timeout
+ ; wait for the requested DMA completion interrupts with a timeout
  mov r10, qword [rel driver_rtc_microtime]
  add r10, DRIVER_SB16_TIMEOUT_ticks
 
 .wait:
- cmp qword [rel driver_sb16_irq_count], STATIC_EMPTY
- jne .complete
+ cmp qword [rel driver_sb16_irq_count], r11
+ jae .complete
  cmp qword [rel driver_rtc_microtime], r10
  jae .timeout
  jmp .wait
 
 .complete:
+ ; leave auto-init mode and halt the DSP output before releasing DMA
+ cmp bl, DRIVER_SB16_PLAY_MODE_autoinit
+ jne .complete_stop
+ mov al, DRIVER_SB16_DSP_exit_autoinit_8bit
+ call driver_sb16_write
+ mov al, DRIVER_SB16_DSP_stop_8bit
+ call driver_sb16_write
+
+.complete_stop:
  ; stop and release the DMA channel
  mov al, DRIVER_SB16_DMA_channel
  call driver_dma_stop
@@ -221,6 +319,12 @@ driver_sb16_play:
 
 .timeout:
  ; halt the DSP block and mask the DMA channel
+ cmp bl, DRIVER_SB16_PLAY_MODE_autoinit
+ jne .timeout_stop
+ mov al, DRIVER_SB16_DSP_exit_autoinit_8bit
+ call driver_sb16_write
+
+.timeout_stop:
  mov al, DRIVER_SB16_DSP_stop_8bit
  call driver_sb16_write
  mov al, DRIVER_SB16_DMA_channel
@@ -238,6 +342,7 @@ driver_sb16_play:
 
 .restore:
  ; restore the original registers
+ pop r11
  pop r10
  pop r9
  pop r8
@@ -245,6 +350,7 @@ driver_sb16_play:
  pop rsi
  pop rdx
  pop rcx
+ pop rbx
  pop rax
  ret
 
@@ -259,6 +365,7 @@ driver_sb16_selftest:
  push rdx
  push rsi
  push rdi
+ push r8
  push rbp
  push r12
 
@@ -291,11 +398,18 @@ driver_sb16_selftest:
  dec rcx
  jnz .fill
 
- ; play the page through DMA channel 1
+ ; play the page through DMA channel 1 with a single-cycle transfer
  mov rsi, r12
  mov ecx, STATIC_PAGE_SIZE_byte
  call driver_sb16_play
  jc .fail_play
+
+ ; verify auto-init reloads the buffer for two DMA blocks
+ mov rsi, r12
+ mov ecx, STATIC_PAGE_SIZE_byte
+ mov r8, 0x02
+ call driver_sb16_play_autoinit
+ jc .fail_autoinit
 
  ; release the test page
  mov rdi, r12
@@ -318,6 +432,13 @@ driver_sb16_selftest:
 
 .fail_release:
  mov eax, 3
+ jmp .fail
+
+.fail_autoinit:
+ mov rdi, r12
+ call kernel_memory_release_page
+ mov eax, 4
+ jmp .fail
 
 .fail:
  mov qword [rel driver_sb16_selftest_result], rax
@@ -327,6 +448,7 @@ driver_sb16_selftest:
  ; restore the original registers
  pop r12
  pop rbp
+ pop r8
  pop rdi
  pop rsi
  pop rdx

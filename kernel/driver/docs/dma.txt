@@ -36,7 +36,9 @@ All channels require the buffer to end at or below 0x01000000.
 Mode direction values:
   0x04 - device to memory
   0x08 - memory to device
-Only single mode with address increment and no auto-init is exposed.
+Address increment and single transfer type are fixed. Auto-init can be
+enabled for one prepare call by ORing DRIVER_DMA_MODE_auto_init (0x10)
+into DL. Block mode, demand mode, and address decrement are not exposed.
 
 REGISTER PORTS
 Chan 0-3 address/count: 0x00/0x01, 0x02/0x03, 0x04/0x05, 0x06/0x07
@@ -74,11 +76,13 @@ driver_dma_release
 
 driver_dma_prepare
   Input: AL = channel, RSI = physical address, RCX = length,
-         DL = direction
+         DL = direction, optionally ORed with DRIVER_DMA_MODE_auto_init
   Output: CF set if validation or ownership fails.
   Validates the complete request before touching any register, masks
   the channel, writes page, address, count and mode, and leaves the
-  channel masked.
+  channel masked. Setting the auto-init bit makes the controller reload
+  the base address and count after each block; the device driver must
+  halt and release the channel when it wants playback to stop.
 
 driver_dma_start
   Input: AL = channel
@@ -93,6 +97,7 @@ driver_dma_stop
 driver_dma_selftest
   Output: CF set on failure, driver_dma_selftest_result = failing step
           or 0 on success.
-  Checks channel rejection, ownership, validation limits and register
-  readback for one 8-bit and one 16-bit channel. Called during boot;
-  failure panics instead of continuing.
+  Checks channel rejection, ownership, validation limits, acceptance
+  of the auto-init flag, and register readback for one 8-bit and one
+  16-bit channel. Called during boot; failure panics instead of
+  continuing.

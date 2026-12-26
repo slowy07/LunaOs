@@ -76,7 +76,7 @@ The initial VFS image includes these `/bin` apps: beep, calculator, cat, console
 | ACPI | RSDP v1/v2 detection, RSDT/XSDT support, MADT parsing for LAPIC and IO-APIC |
 | Scheduling | Round-robin scheduler on the 1024 Hz APIC timer, with per-task flags for active, closed, service, processing, secured, and thread |
 | APIC / SMP | Local APIC timer, IO-APIC routing, SMP bring-up through a real-mode trampoline, IPI startup, per-CPU GDT TSS entries |
-| Drivers | PS/2 keyboard and mouse, RTC, PCI, IDE ATA/ATAPI, Intel 82540EM NIC, ISA DMA (kernel-only), Sound Blaster 16 ISA DMA playback selftest |
+| Drivers | PS/2 keyboard and mouse, RTC, PCI, IDE ATA/ATAPI, Intel 82540EM NIC, ISA DMA (kernel-only, 8/16-bit, auto-init), Sound Blaster 16 ISA DMA playback selftest |
 | Audio | Sound Blaster 16 8-bit mono PCM playback at 8000 Hz through kernel-only ISA DMA; `AUDIO` syscall and `/bin/beep` |
 | Network | 82540EM TX/RX rings and interrupts plus ARP, IPv4, ICMP, TCP, and HTTP on port 80 |
 | IPC | Message pools shared by apps and window manager events |

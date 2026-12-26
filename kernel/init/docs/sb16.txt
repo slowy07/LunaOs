@@ -3,9 +3,10 @@ File: kernel/init/sb16.asm
 
 OVERVIEW
 Detects an ISA Sound Blaster 16 at the fixed legacy base 0x220, mounts
-IRQ 5, and verifies one real 8-bit DMA playback through channel 1.
-Called from kernel_init after init/ps2.asm and before init/ipc.asm,
-when interrupts are already enabled.
+IRQ 5, and verifies 8-bit DMA playback through channel 1 in both
+single-cycle and auto-init modes. Called from kernel_init after
+init/ps2.asm and before init/ipc.asm, when interrupts are already
+enabled.
 
 FLOW
 kernel_init_sb16:
@@ -15,8 +16,9 @@ kernel_init_sb16:
   2. mount driver_sb16 on KERNEL_IDT_IRQ_offset + DRIVER_SB16_IRQ_number.
   3. connect DRIVER_SB16_IO_APIC_register on the I/O APIC for IRQ 5.
   4. call driver_sb16_selftest. It allocates one page, fills 4096 bytes
-     with a roughly 440 Hz square wave at 8 kHz, and plays the page
-     with a single-cycle 8-bit DMA transfer.
+     with a roughly 440 Hz square wave at 8 kHz, plays it once with a
+     single-cycle 8-bit DMA transfer, then plays it again in auto-init
+     mode for two DMA blocks.
   5. on success the selftest releases the page and returns. On failure
      load kernel_init_string_error_sb16 into RSI and call kernel_panic.
 

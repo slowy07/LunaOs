@@ -26,11 +26,14 @@ DRIVER_SB16_PLAY_MODE_single equ 0x00
 DRIVER_SB16_PLAY_MODE_autoinit equ 0x01
 
 DRIVER_SB16_SAMPLE_RATE_Hz equ 8000
-DRIVER_SB16_TIMEOUT_ticks equ DRIVER_RTC_Hz * 4
+DRIVER_SB16_TIMEOUT_margin_ticks equ DRIVER_RTC_Hz * 4
+DRIVER_SB16_WRITE_TIMEOUT_ticks equ DRIVER_RTC_Hz / 10
 DRIVER_SB16_PRESENT_yes equ 0x01
+DRIVER_SB16_ACTIVE_yes equ 0x01
 
 driver_sb16_irq_count dq STATIC_EMPTY
 driver_sb16_present db STATIC_EMPTY
+driver_sb16_active db STATIC_EMPTY
  align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
 driver_sb16_selftest_result dq STATIC_MAX_unsigned
 
@@ -43,8 +46,13 @@ driver_sb16:
  ; acknowledge the 8-bit DMA completion interrupt
  mov dx, DRIVER_SB16_PORT_dsp_read_status
  in al, dx
+
+ ; count only completions belonging to an armed playback
+ cmp byte [rel driver_sb16_active], STATIC_EMPTY
+ je .acknowledged
  lock inc qword [rel driver_sb16_irq_count]
 
+.acknowledged:
  ; tell the LAPIC that the hardware interrupt has been handled
  mov rax, qword [rel kernel_apic_base_address]
  mov dword [rax + KERNEL_APIC_EOI_register], STATIC_EMPTY
@@ -58,28 +66,45 @@ driver_sb16:
 
 ; input:
 ;	al - byte to write to the DSP command/data port
+; output:
+;	CF flag, set if the DSP write status stayed busy past the timeout
+; preserve rax, rcx, rdx
 driver_sb16_write:
  ; preserve the original registers
  push rax
+ push rcx
  push rdx
 
- ; hold the byte while polling the write status
+ ; hold the byte while polling the write status with a bounded wait
  mov ah, al
  mov dx, DRIVER_SB16_PORT_dsp_write_status
+ mov rcx, qword [rel driver_rtc_microtime]
+ add rcx, DRIVER_SB16_WRITE_TIMEOUT_ticks
 
 .wait:
  ; wait while the DSP write buffer is busy (bit 7 set)
  in al, dx
  test al, 0x80
- jnz .wait
+ jz .ready
+ cmp qword [rel driver_rtc_microtime], rcx
+ jae .timeout
+ jmp .wait
 
+.ready:
  ; send the byte to the DSP
  mov dx, DRIVER_SB16_PORT_dsp_write
  mov al, ah
  out dx, al
+ clc
+ jmp .restore
 
+.timeout:
+ stc
+
+.restore:
  ; restore the original registers
  pop rdx
+ pop rcx
  pop rax
  ret
 
@@ -215,13 +240,28 @@ driver_sb16_play_mode:
  mov r8, rsi
  mov r9, rcx
 
+ ; compute the timeout from the requested blocks and block length
+ mov rax, r9
+ mul r11
+ test rdx, rdx
+ jnz .error
+ mov rcx, DRIVER_SB16_SAMPLE_RATE_Hz
+ div rcx
+ mov rcx, DRIVER_RTC_Hz
+ mul rcx
+ test rdx, rdx
+ jnz .error
+ add rax, DRIVER_SB16_TIMEOUT_margin_ticks
+ jc .error
+ mov r10, rax
+
  ; claim the 8-bit DMA channel used by the Sound Blaster 16
  mov al, DRIVER_SB16_DMA_channel
  call driver_dma_acquire
  jc .error
 
- ; reset the completion counter only after owning the channel
- mov qword [rel driver_sb16_irq_count], STATIC_EMPTY
+ ; keep interrupts from counting while the channel is being set up
+ mov byte [rel driver_sb16_active], STATIC_EMPTY
 
  ; program the DMA channel for memory-to-device transfer
  mov al, DRIVER_SB16_DMA_channel
@@ -239,14 +279,18 @@ driver_sb16_play_mode:
  ; enable the speaker
  mov al, DRIVER_SB16_DSP_speaker_on
  call driver_sb16_write
+ jc .abort
 
  ; program the output sample rate
  mov al, DRIVER_SB16_DSP_set_rate
  call driver_sb16_write
+ jc .abort
  mov al, DRIVER_SB16_SAMPLE_RATE_Hz >> 8
  call driver_sb16_write
+ jc .abort
  mov al, DRIVER_SB16_SAMPLE_RATE_Hz & 0xFF
  call driver_sb16_write
+ jc .abort
 
  ; select single-cycle or auto-init output
  cmp bl, DRIVER_SB16_PLAY_MODE_autoinit
@@ -255,87 +299,124 @@ driver_sb16_play_mode:
  ; start a single-cycle 8-bit DMA output block
  mov al, DRIVER_SB16_DSP_output_8bit_single
  call driver_sb16_write
+ jc .abort
  jmp .program_length
 
 .program_autoinit:
  ; set the auto-init block size before starting the command
  mov al, DRIVER_SB16_DSP_set_block_size
  call driver_sb16_write
+ jc .abort
  mov rax, r9
  dec rax
  call driver_sb16_write
+ jc .abort
  mov rax, r9
  dec rax
  shr rax, STATIC_MOVE_HIGH_TO_AL_shift
  call driver_sb16_write
+ jc .abort
  mov al, DRIVER_SB16_DSP_output_8bit_autoinit
  call driver_sb16_write
+ jc .abort
  jmp .start_dma
 
 .program_length:
  mov rax, r9
  dec rax
  call driver_sb16_write
+ jc .abort
  mov rax, r9
  dec rax
  shr rax, STATIC_MOVE_HIGH_TO_AL_shift
  call driver_sb16_write
+ jc .abort
 
 .start_dma:
- ; unmask only DMA channel 1
+ ; ack leftovers, reset the count and arm the gate just before unmasking
+ pushfq
+ cli
+ mov dx, DRIVER_SB16_PORT_dsp_read_status
+ in al, dx
+ mov qword [rel driver_sb16_irq_count], STATIC_EMPTY
+ mov byte [rel driver_sb16_active], DRIVER_SB16_ACTIVE_yes
  mov al, DRIVER_SB16_DMA_channel
  call driver_dma_start
- jc .release
+ jc .start_failed
+ popfq
+ jmp .wait_start
 
- ; wait for the requested DMA completion interrupts with a timeout
- mov r10, qword [rel driver_rtc_microtime]
- add r10, DRIVER_SB16_TIMEOUT_ticks
+.start_failed:
+ popfq
+ jmp .abort
+
+.wait_start:
+ ; wait for the requested DMA completion interrupts with the timeout
+ mov rax, qword [rel driver_rtc_microtime]
+ add rax, r10
+ mov r10, rax
 
 .wait:
  cmp qword [rel driver_sb16_irq_count], r11
  jae .complete
  cmp qword [rel driver_rtc_microtime], r10
- jae .timeout
+ jae .abort
  jmp .wait
 
 .complete:
- ; leave auto-init mode and halt the DSP output before releasing DMA
+ ; mask DMA, halt the DSP output, then release the channel
+ mov byte [rel driver_sb16_active], STATIC_EMPTY
+ xor edi, edi
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_stop
+ jnc .complete_dsp
+ mov dil, 1
+
+.complete_dsp:
  cmp bl, DRIVER_SB16_PLAY_MODE_autoinit
  jne .complete_stop
  mov al, DRIVER_SB16_DSP_exit_autoinit_8bit
  call driver_sb16_write
- mov al, DRIVER_SB16_DSP_stop_8bit
- call driver_sb16_write
+ jnc .complete_stop
+ mov dil, 1
 
 .complete_stop:
- ; stop and release the DMA channel
- mov al, DRIVER_SB16_DMA_channel
- call driver_dma_stop
+ mov al, DRIVER_SB16_DSP_stop_8bit
+ call driver_sb16_write
+ jnc .complete_release
+ mov dil, 1
+
+.complete_release:
  mov al, DRIVER_SB16_DMA_channel
  call driver_dma_release
  jc .error
+ test dil, dil
+ jnz .error
  clc
  jmp .restore
 
-.timeout:
- ; halt the DSP block and mask the DMA channel
+.abort:
+ ; mask DMA first, halt the DSP best-effort, then release the channel
+ mov byte [rel driver_sb16_active], STATIC_EMPTY
+ mov al, DRIVER_SB16_DMA_channel
+ call driver_dma_stop
  cmp bl, DRIVER_SB16_PLAY_MODE_autoinit
- jne .timeout_stop
+ jne .abort_stop
  mov al, DRIVER_SB16_DSP_exit_autoinit_8bit
  call driver_sb16_write
 
-.timeout_stop:
+.abort_stop:
  mov al, DRIVER_SB16_DSP_stop_8bit
  call driver_sb16_write
- mov al, DRIVER_SB16_DMA_channel
- call driver_dma_stop
  mov al, DRIVER_SB16_DMA_channel
  call driver_dma_release
  jmp .error
 
 .release:
+ mov byte [rel driver_sb16_active], STATIC_EMPTY
  mov al, DRIVER_SB16_DMA_channel
  call driver_dma_release
+ jmp .error
 
 .error:
  stc

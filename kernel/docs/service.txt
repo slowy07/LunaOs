@@ -259,6 +259,8 @@ AUDIO FUNCTIONS
     page are rejected. It allocates one kernel page with
     kernel_memory_alloc_page, copies the samples from process memory, and
     calls driver_sb16_play, which blocks until the single-cycle DMA
-    transfer completes or times out. The page is released before
-    returning. Playback is not queued; a second process calling play
-    while DMA channel 1 is busy gets CF = 1.
+    transfer completes or a timeout scaled to the sample count expires.
+    Playback masks and releases DMA on completion, timeout, DSP write
+    failure, or cleanup failure. The page is released before returning.
+    Playback is not queued; a second process calling play while DMA
+    channel 1 is busy gets CF = 1.

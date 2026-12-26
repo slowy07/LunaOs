@@ -34,17 +34,21 @@ DSP COMMANDS USED
 IRQ AND DMA
 IRQ 5 is mounted by kernel/init/sb16.asm. driver_sb16 reads port 0x22E
 to acknowledge the 8-bit completion interrupt, increments
-driver_sb16_irq_count, sends the Local APIC EOI, and returns with
-IRETQ.
+driver_sb16_irq_count only while driver_sb16_active is armed, sends the
+Local APIC EOI, and returns with IRETQ. A stale or late interrupt is
+still acknowledged and EOIed, but it cannot advance a later playback.
 
 Playback uses DMA channel 1 with DRIVER_DMA_DIRECTION_memory_to_device.
 driver_dma_prepare validates the buffer, leaves the channel masked, and
 driver_dma_start unmasks the channel after the DSP command has been
 programmed. Auto-init playback adds DRIVER_DMA_MODE_auto_init to the
 direction flag so the controller reloads address and count after each
-block. On completion or timeout the DMA channel is masked and released;
-auto-init paths also send 0xDA and 0xD0 to leave looping mode and halt
-the DSP.
+block. Just before unmasking DMA, the driver suppresses local
+interrupts, acknowledges any leftover DSP interrupt, clears
+driver_sb16_irq_count and arms driver_sb16_active. On completion,
+timeout, or any DSP/DMA failure the channel is masked first, the DSP is
+halted best-effort (auto-init paths send 0xDA and 0xD0), and the channel
+is released. DSP write failures are propagated instead of ignored.
 
 FUNCTIONS
 
@@ -60,34 +64,43 @@ driver_sb16_init
   driver_sb16_present on success and clears it on failure.
 
 driver_sb16_write
-  Internal helper. Input: AL = byte to write. Polls write status at
-  0x22C until bit 7 is clear, then writes AL to 0x22C. Preserves RAX
-  and RDX.
+  Internal helper. Input: AL = byte to write. Output: CF set if the DSP
+  write status stayed busy past DRIVER_SB16_WRITE_TIMEOUT_ticks (about
+  100 ms at 1024 Hz). Polls write status at 0x22C until bit 7 is clear,
+  then writes AL to 0x22C. Preserves RAX, RCX and RDX.
 
 driver_sb16_play
   Input: RSI = kernel physical buffer address, RCX = length in bytes.
-  Output: CF set if no card is present or DMA setup, timeout, or
-  release fails.
+  Output: CF set if no card is present or DMA setup, DSP write,
+  playback, timeout, or release fails.
   Single-cycle wrapper around driver_sb16_play_mode. Acquires and
   prepares DMA channel 1, turns the speaker on, programs the sample
   rate to 8000 Hz, issues command 0x14 with length - 1, and starts the
-  channel. Waits for driver_sb16_irq_count with a 4096-tick timeout
-  (4 seconds at 1024 Hz).
+  channel. Waits for driver_sb16_irq_count with a timeout scaled to the
+  transfer length plus a 4096-tick (4 second) margin.
 
 driver_sb16_play_autoinit
   Input: RSI = kernel physical buffer address, RCX = length in bytes,
          R8 = number of block completion interrupts to wait for.
-  Output: CF set if no card is present, R8 is zero, or DMA setup,
+  Output: CF set if no card is present, R8 is zero, the scaled
+  timeout overflows, or any of DMA setup, DSP write, playback,
   timeout, or release fails.
   Programs DMA channel 1 with DRIVER_DMA_MODE_auto_init, sets the block
   size with command 0x48, starts 0x1C auto-init output, and waits for R8
-  completion interrupts. On completion or timeout it sends 0xDA and
-  0xD0, then stops and releases the DMA channel.
+  completion interrupts. The timeout scales with R8 blocks as well as
+  the block length. On completion or timeout it masks DMA, sends 0xDA
+  and 0xD0 to stop the DSP, and releases the channel.
 
 driver_sb16_play_mode
   Internal shared playback helper. Input: RSI = buffer, RCX = length,
   DL = single or auto-init mode, R8 = target completion count. Preserves
   all caller registers and reports CF on failure.
+  The timeout is floor(length * completion_blocks * DRIVER_RTC_Hz /
+  DRIVER_SB16_SAMPLE_RATE_Hz) + 4096 ticks, rejecting overflow. Every DSP
+  write is checked. Failure paths after DMA acquire mask the channel,
+  halt the DSP best-effort, and release the channel without leaving DMA
+  active; the completion path still masks and releases even if a halt
+  command times out, and returns CF set on cleanup failure.
 
 driver_sb16_selftest
   Output: CF set on failure; driver_sb16_selftest_result is the failing

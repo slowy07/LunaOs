@@ -41,6 +41,10 @@ kernel_test:
  test_run test_name_sb16_optional_state, test_sb16_optional_state
  test_run test_name_storage_device_state, test_storage_device_state
  test_run test_name_network_stack_state, test_network_stack_state
+ test_run test_name_gdt_idt_descriptors, test_gdt_idt_descriptors
+ test_run test_name_vfs_builtin_files, test_vfs_builtin_files
+ test_run test_name_ps2_keyboard_ring_fifo, test_ps2_keyboard_ring_fifo
+ test_run test_name_pci_enumeration_state, test_pci_enumeration_state
 
  lea rsi, [rel test_msg_done_passed]
  call driver_serial_send
@@ -1280,6 +1284,335 @@ test_network_stack_state:
  mov eax, 1
  ret
 
+; GDT and IDT table descriptors
+test_gdt_idt_descriptors:
+ cli
+
+ cmp word [rel kernel_gdt_header + KERNEL_STRUCTURE_GDT_HEADER.limit], STATIC_PAGE_SIZE_byte
+ jne .fail
+ cmp word [rel kernel_idt_header + KERNEL_STRUCTURE_IDT_HEADER.limit], STATIC_PAGE_SIZE_byte
+ jne .fail
+
+ mov rbx, qword [rel kernel_gdt_header + KERNEL_STRUCTURE_GDT_HEADER.address]
+ test rbx, rbx
+ jz .fail
+ test rbx, STATIC_PAGE_SIZE_byte - 1
+ jnz .fail
+
+ mov rdx, qword [rel kernel_idt_header + KERNEL_STRUCTURE_IDT_HEADER.address]
+ test rdx, rdx
+ jz .fail
+ test rdx, STATIC_PAGE_SIZE_byte - 1
+ jnz .fail
+
+ ; null descriptor remains empty
+ cmp qword [rbx + KERNEL_STRUCTURE_GDT.null], 0
+ jne .fail
+
+ ; ring0/ring3 code and data descriptor access bytes, ignoring the CPU accessed bit
+ mov al, byte [rbx + KERNEL_STRUCTURE_GDT.cs_ring0 + 5]
+ and al, 0xFE
+ cmp al, 0x98
+ jne .fail
+ mov al, byte [rbx + KERNEL_STRUCTURE_GDT.ds_ring0 + 5]
+ and al, 0xFE
+ cmp al, 0x92
+ jne .fail
+ mov al, byte [rbx + KERNEL_STRUCTURE_GDT.cs_ring3 + 5]
+ and al, 0xFE
+ cmp al, 0xF8
+ jne .fail
+ mov al, byte [rbx + KERNEL_STRUCTURE_GDT.ds_ring3 + 5]
+ and al, 0xFE
+ cmp al, 0xF2
+ jne .fail
+ test byte [rbx + KERNEL_STRUCTURE_GDT.cs_ring0 + 6], 0x20
+ jz .fail
+ test byte [rbx + KERNEL_STRUCTURE_GDT.cs_ring3 + 6], 0x20
+ jz .fail
+
+ ; every IDT record has a ring0 selector, present bit, handler and zero reserved dword
+ xor ecx, ecx
+.idt_loop:
+ mov rdi, rdx
+ mov rax, rcx
+ shl rax, STATIC_MULTIPLE_BY_16_shift
+ add rdi, rax
+
+ cmp word [rdi + 2], KERNEL_STRUCTURE_GDT.cs_ring0
+ jne .fail
+ test byte [rdi + 5], 0x80
+ jz .fail
+ cmp dword [rdi + 12], 0
+ jne .fail
+
+ movzx r8, word [rdi]
+ movzx r9, word [rdi + 6]
+ or r8, r9
+ mov r9d, dword [rdi + 8]
+ or r8, r9
+ jz .fail
+
+ inc ecx
+ cmp ecx, 0x100
+ jb .idt_loop
+
+ ; default exception handler, kernel service and spurious vectors
+ mov rdi, rdx
+ cmp byte [rdi + 5], 0x8E
+ jne .fail
+
+ lea rdi, [rdx + 0x40 * 16]
+ cmp byte [rdi + 5], 0xEF
+ jne .fail
+ movzx rax, word [rdi]
+ movzx r8, word [rdi + 6]
+ shl r8, 16
+ or rax, r8
+ mov r8d, dword [rdi + 8]
+ shl r8, 32
+ or rax, r8
+ lea r9, [rel kernel_service]
+ cmp rax, r9
+ jne .fail
+
+ lea rdi, [rdx + 0xFF * 16]
+ cmp byte [rdi + 5], 0x8F
+ jne .fail
+
+ sti
+ xor eax, eax
+ ret
+.fail:
+ sti
+ mov eax, 1
+ ret
+
+; embedded files are present and readable through the VFS
+test_vfs_builtin_files:
+ cli
+ cld
+ macro_lock kernel_vfs_semaphore, 0
+
+ ; /etc/hostname content
+ mov rcx, test_hostname_path_end - test_hostname_path
+ lea rsi, [rel test_hostname_path]
+ call kernel_vfs_path_resolve
+ jc .fail_unlock
+ call kernel_vfs_file_find
+ jc .fail_unlock
+ test byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type], KERNEL_VFS_FILE_TYPE_regular_file
+ jz .fail_unlock
+
+ mov rsi, rdi
+ lea rdi, [rel test_vfs_read_buf]
+ call kernel_vfs_file_read
+ mov rax, test_hostname_expected_end - test_hostname_expected
+ cmp rcx, rax
+ jne .fail_unlock
+ lea rsi, [rel test_hostname_expected]
+ lea rdi, [rel test_vfs_read_buf]
+ mov rcx, rax
+ repe cmpsb
+ jne .fail_unlock
+
+ ; /var/welcome.txt size and content match the embedded image
+ mov rcx, test_welcome_path_end - test_welcome_path
+ lea rsi, [rel test_welcome_path]
+ call kernel_vfs_path_resolve
+ jc .fail_unlock
+ call kernel_vfs_file_find
+ jc .fail_unlock
+ test byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type], KERNEL_VFS_FILE_TYPE_regular_file
+ jz .fail_unlock
+
+ mov rax, kernel_init_vfs_file_welcome_end - kernel_init_vfs_file_welcome
+ cmp qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.size], rax
+ jne .fail_unlock
+ mov rsi, rdi
+ lea rdi, [rel test_vfs_read_buf]
+ call kernel_vfs_file_read
+ mov rax, kernel_init_vfs_file_welcome_end - kernel_init_vfs_file_welcome
+ cmp rcx, rax
+ jne .fail_unlock
+ lea rsi, [rel kernel_init_vfs_file_welcome]
+ lea rdi, [rel test_vfs_read_buf]
+ mov rcx, rax
+ repe cmpsb
+ jne .fail_unlock
+
+ ; /bin is a populated directory
+ mov rcx, test_bin_path_end - test_bin_path
+ lea rsi, [rel test_bin_path]
+ call kernel_vfs_path_resolve
+ jc .fail_unlock
+ call kernel_vfs_file_find
+ jc .fail_unlock
+ test byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type], KERNEL_VFS_FILE_TYPE_directory
+ jz .fail_unlock
+ cmp qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.data], 0
+ je .fail_unlock
+
+ macro_unlock kernel_vfs_semaphore, 0
+ sti
+ xor eax, eax
+ ret
+.fail_unlock:
+ macro_unlock kernel_vfs_semaphore, 0
+ sti
+ mov eax, 1
+ ret
+
+; PS/2 keyboard ring FIFO ordering and full-ring guard
+test_ps2_keyboard_ring_fifo:
+ cli
+
+ mov rax, qword [rel driver_ps2_keyboard_ring_head]
+ mov qword [rel test_ps2_head], rax
+ mov rax, qword [rel driver_ps2_keyboard_ring_tail]
+ mov qword [rel test_ps2_tail], rax
+
+ mov qword [rel driver_ps2_keyboard_ring_head], 0
+ mov qword [rel driver_ps2_keyboard_ring_tail], 0
+
+ mov ax, 0x1E
+ mov ebx, 0x0000A503
+ call driver_ps2_keyboard_push
+
+ mov ax, 0x30
+ mov ebx, 0x00005A01
+ call driver_ps2_keyboard_push
+
+ mov rax, qword [rel driver_ps2_keyboard_ring_tail]
+ sub rax, qword [rel driver_ps2_keyboard_ring_head]
+ cmp rax, 2
+ jne .fail_restore
+
+ call driver_ps2_keyboard_read
+ jz .fail_restore
+ cmp ax, 0x1E
+ jne .fail_restore
+ cmp bl, 0x03
+ jne .fail_restore
+ cmp bh, 0xA5
+ jne .fail_restore
+
+ call driver_ps2_keyboard_read
+ jz .fail_restore
+ cmp ax, 0x30
+ jne .fail_restore
+ cmp bl, 0x01
+ jne .fail_restore
+ cmp bh, 0x5A
+ jne .fail_restore
+
+ call driver_ps2_keyboard_read
+ jnz .fail_restore
+ test ax, ax
+ jnz .fail_restore
+ test bx, bx
+ jnz .fail_restore
+
+ ; fill every slot, then verify the 33rd event is dropped
+ mov qword [rel driver_ps2_keyboard_ring_head], 0
+ mov qword [rel driver_ps2_keyboard_ring_tail], 0
+ xor r8d, r8d
+.fill:
+ mov ax, r8w
+ add ax, 0x1000
+ mov ebx, r8d
+ or ebx, 0x4000
+ call driver_ps2_keyboard_push
+ inc r8d
+ cmp r8d, DRIVER_PS2_KEYBOARD_RING_SIZE
+ jb .fill
+
+ mov ax, 0xDEAD
+ mov ebx, 0x0000CC33
+ call driver_ps2_keyboard_push
+
+ mov rax, qword [rel driver_ps2_keyboard_ring_tail]
+ sub rax, qword [rel driver_ps2_keyboard_ring_head]
+ cmp rax, DRIVER_PS2_KEYBOARD_RING_SIZE
+ jne .fail_restore
+
+ call driver_ps2_keyboard_read
+ jz .fail_restore
+ cmp ax, 0x1000
+ jne .fail_restore
+ cmp bl, 0x00
+ jne .fail_restore
+ cmp bh, 0x40
+ jne .fail_restore
+
+ mov rax, qword [rel test_ps2_head]
+ mov qword [rel driver_ps2_keyboard_ring_head], rax
+ mov rax, qword [rel test_ps2_tail]
+ mov qword [rel driver_ps2_keyboard_ring_tail], rax
+ sti
+ xor eax, eax
+ ret
+.fail_restore:
+ mov rax, qword [rel test_ps2_head]
+ mov qword [rel driver_ps2_keyboard_ring_head], rax
+ mov rax, qword [rel test_ps2_tail]
+ mov qword [rel driver_ps2_keyboard_ring_tail], rax
+ sti
+ mov eax, 1
+ ret
+
+; PCI class scan and vendor/device scan agree on the IDE controller
+test_pci_enumeration_state:
+ cli
+
+ mov ax, DRIVER_PCI_CLASS_SUBCLASS_ide
+ call driver_pci_find_class_and_subclass
+ jc .fail
+ cmp ecx, 0x20
+ jae .fail
+ cmp edx, 0x08
+ jae .fail
+
+ mov r8d, ebx
+ mov r9d, ecx
+ mov r10d, edx
+
+ mov eax, DRIVER_PCI_REGISTER_class_and_subclass
+ mov ebx, r8d
+ mov ecx, r9d
+ mov edx, r10d
+ call driver_pci_read
+ shr eax, STATIC_MOVE_HIGH_TO_AX_shift
+ cmp ax, DRIVER_PCI_CLASS_SUBCLASS_ide
+ jne .fail
+
+ mov eax, DRIVER_PCI_REGISTER_vendor_and_device
+ mov ebx, r8d
+ mov ecx, r9d
+ mov edx, r10d
+ call driver_pci_read
+ cmp ax, 0xFFFF
+ je .fail
+ mov r11d, eax
+
+ mov eax, r11d
+ call driver_pci_find_vendor_and_device
+ jc .fail
+ cmp ebx, r8d
+ jne .fail
+ cmp ecx, r9d
+ jne .fail
+ cmp edx, r10d
+ jne .fail
+
+ sti
+ xor eax, eax
+ ret
+.fail:
+ sti
+ mov eax, 1
+ ret
+
 ; test data and buffers
 test_number_buffer db "00", 0
 test_msg_begin db "LUNA_TEST_BEGIN", 10, 0
@@ -1301,6 +1634,10 @@ test_name_dma_guard_selftest db "dma_guard_selftest", 0
 test_name_sb16_optional_state db "sb16_optional_state", 0
 test_name_storage_device_state db "storage_device_state", 0
 test_name_network_stack_state db "network_stack_state", 0
+test_name_gdt_idt_descriptors db "gdt_idt_descriptors", 0
+test_name_vfs_builtin_files db "vfs_builtin_files", 0
+test_name_ps2_keyboard_ring_fifo db "ps2_keyboard_ring_fifo", 0
+test_name_pci_enumeration_state db "pci_enumeration_state", 0
 
 test_vfs_file_path db "/var/lunatest_file"
 test_vfs_file_path_end:
@@ -1310,6 +1647,14 @@ test_vfs_inner_path db "/var/lunatest_dir/inner"
 test_vfs_inner_path_end:
 test_storage_path db "/dev/hda"
 test_storage_path_end:
+test_hostname_path db "/etc/hostname"
+test_hostname_path_end:
+test_hostname_expected db "vhost0", 10
+test_hostname_expected_end:
+test_welcome_path db "/var/welcome.txt"
+test_welcome_path_end:
+test_bin_path db "/bin"
+test_bin_path_end:
 
 test_vfs_initial_data db "LUNATEST"
 test_vfs_initial_data_end:
@@ -1368,5 +1713,7 @@ test_ipc_free_before dq 0
 test_ipc_entry_before dq 0
 test_rtc_start dq 0
 test_rtc_before_sleep dq 0
+test_ps2_head dq 0
+test_ps2_tail dq 0
 test_passed_count dq 0
 test_failed_count dq 0

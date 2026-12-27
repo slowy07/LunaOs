@@ -15,7 +15,7 @@ line per case, and `LUNA_TEST_DONE passed=<n> failed=<n>` on COM1.
 - `sb16_no_net_32m`: SB16 present, no NIC, 32 MiB RAM
 
 Each boot uses a temporary copy of `build/test/luna_disk_test.raw`. A variant
-passes only when all 12 named cases report pass and no failure or panic
+passes only when all 16 named cases report pass and no failure or panic
 output appears.
 
 Requirements: `nasm`, `make`, `python3`, and `qemu-system-x86_64`.

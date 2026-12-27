@@ -24,6 +24,10 @@ EXPECTED_CASES: tuple[str, ...] = (
     "sb16_optional_state",
     "storage_device_state",
     "network_stack_state",
+    "gdt_idt_descriptors",
+    "vfs_builtin_files",
+    "ps2_keyboard_ring_fifo",
+    "pci_enumeration_state",
 )
 
 PANIC_PATTERNS: tuple[str, ...] = (

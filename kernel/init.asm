@@ -14,6 +14,10 @@
  %include "kernel/init/apic.asm"
 
 kernel_init:
+%ifdef LUNA_TEST
+ mov qword [rel test_boot_mode_mask], r8
+%endif
+
  ; no reserved pages during initialization
  xor ebp, ebp
 

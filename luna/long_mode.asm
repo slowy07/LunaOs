@@ -88,3 +88,33 @@ zero_long_mode_header_gdt_64bit:
  [bits 64]
 
 zero_long_mode_entry:
+%ifdef LUNA_TEST
+ ; confirm 64-bit long mode: PE/PG/PAE/LME/LMA set, 64-bit code descriptor
+ mov rax, cr0
+ bt rax, 0
+ jnc .long_mode_failed
+ bt rax, 31
+ jnc .long_mode_failed
+ mov rax, cr4
+ bt rax, 5
+ jnc .long_mode_failed
+ mov ecx, 0xC0000080
+ rdmsr
+ mov edx, eax
+ and edx, 0x500
+ cmp edx, 0x500
+ jne .long_mode_failed
+ mov ax, cs
+ cmp ax, 0x08
+ jne .long_mode_failed
+ mov al, byte [rel zero_long_mode_table_gdt_64bit + 8 + 5]
+ and al, 0xFE
+ cmp al, 0x98
+ jne .long_mode_failed
+ mov al, byte [rel zero_long_mode_table_gdt_64bit + 8 + 6]
+ and al, 0x60
+ cmp al, 0x20
+ jne .long_mode_failed
+ or byte [rel zero_boot_mode_mask], 4
+.long_mode_failed:
+%endif

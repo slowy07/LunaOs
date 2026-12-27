@@ -87,7 +87,7 @@ build/test/kernel: kernel.asm $(KERNEL_VFS_DEPS) $(ALL_ASM) | build/test
 TEST_KERNEL_SIZE = $(shell wc -c < build/test/kernel)
 
 build/test/luna_stage2: luna/luna.asm build/test/kernel Makefile | build/test
-	nasm -f bin $< -o $@ \
+	nasm -f bin $< -o $@ -dLUNA_TEST \
 	  -dKERNEL_FILE_SIZE_bytes=$(TEST_KERNEL_SIZE) \
 	  -dSELECTED_VIDEO_WIDTH_pixel=$(WIDTH) \
 	  -dSELECTED_VIDEO_HEIGHT_pixel=$(HEIGHT)

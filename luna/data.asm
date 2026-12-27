@@ -10,5 +10,9 @@ zero_idt_header:
  dw 0x1000
  dq ZERO_IDT_address
 
+%ifdef LUNA_TEST
+zero_boot_mode_mask db 0
+%endif
+
 ; pad the boot program size to a full sector size
  align 0x0200

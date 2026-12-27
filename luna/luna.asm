@@ -6,6 +6,18 @@
  [org 0x1000]
 
 zero:
+%ifdef LUNA_TEST
+ ; confirm stage 2 starts in 16-bit real mode: PE clear, CS selector zero
+ mov eax, cr0
+ test al, 1
+ jnz .real_mode_failed
+ mov ax, cs
+ test ax, ax
+ jnz .real_mode_failed
+ or byte [zero_boot_mode_mask], 1
+.real_mode_failed:
+%endif
+
  ; prepare the memory map
  %include "luna/memory.asm"
 

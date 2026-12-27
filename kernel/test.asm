@@ -42,6 +42,10 @@ kernel_test:
  test_run test_name_storage_device_state, test_storage_device_state
  test_run test_name_network_stack_state, test_network_stack_state
  test_run test_name_gdt_idt_descriptors, test_gdt_idt_descriptors
+ test_run test_name_real_mode_boot, test_real_mode_boot
+ test_run test_name_protected_mode_boot, test_protected_mode_boot
+ test_run test_name_long_mode_state, test_long_mode_state
+ test_run test_name_compatibility_mode_execution, test_compatibility_mode_execution
  test_run test_name_vfs_builtin_files, test_vfs_builtin_files
  test_run test_name_ps2_keyboard_ring_fifo, test_ps2_keyboard_ring_fifo
  test_run test_name_pci_enumeration_state, test_pci_enumeration_state
@@ -1388,6 +1392,171 @@ test_gdt_idt_descriptors:
  mov eax, 1
  ret
 
+; stage 2 boot passed through 16-bit real mode
+test_real_mode_boot:
+ mov rax, qword [rel test_boot_mode_mask]
+ test al, 1
+ jz .fail
+ xor eax, eax
+ ret
+.fail:
+ mov eax, 1
+ ret
+
+; stage 2 boot passed through 32-bit protected mode
+test_protected_mode_boot:
+ mov rax, qword [rel test_boot_mode_mask]
+ test al, 2
+ jz .fail
+ xor eax, eax
+ ret
+.fail:
+ mov eax, 1
+ ret
+
+; kernel executes in 64-bit long mode
+test_long_mode_state:
+ cli
+
+ test byte [rel test_boot_mode_mask], 4
+ jz .fail
+
+ mov rax, cr0
+ bt rax, 0
+ jnc .fail
+ bt rax, 31
+ jnc .fail
+
+ mov rax, cr4
+ bt rax, 5
+ jnc .fail
+
+ mov ecx, 0xC0000080
+ rdmsr
+ and eax, 0x500
+ cmp eax, 0x500
+ jne .fail
+
+ mov ax, cs
+ cmp ax, KERNEL_STRUCTURE_GDT.cs_ring0
+ jne .fail
+ and al, 3
+ jnz .fail
+
+ mov rbx, qword [rel kernel_gdt_header + KERNEL_STRUCTURE_GDT_HEADER.address]
+ test rbx, rbx
+ jz .fail
+ test rbx, STATIC_PAGE_SIZE_byte - 1
+ jnz .fail
+ mov al, byte [rbx + KERNEL_STRUCTURE_GDT.cs_ring0 + 5]
+ and al, 0xFE
+ cmp al, 0x98
+ jne .fail
+ mov al, byte [rbx + KERNEL_STRUCTURE_GDT.cs_ring0 + 6]
+ and al, 0x60
+ cmp al, 0x20
+ jne .fail
+
+ mov ax, ds
+ cmp ax, KERNEL_STRUCTURE_GDT.ds_ring0
+ jne .fail
+
+ sti
+ xor eax, eax
+ ret
+.fail:
+ sti
+ mov eax, 1
+ ret
+
+; execute 32-bit code under long mode using a temporary compatibility GDT
+test_compatibility_mode_execution:
+ cli
+
+ mov qword [rel test_compat_result], 0
+ lgdt [rel test_compat_gdt_header]
+ jmp far [rel test_compat_enter_far]
+
+test_compat_return64:
+ lgdt [rel kernel_gdt_header]
+ mov ax, KERNEL_STRUCTURE_GDT.ds_ring0
+ mov ds, ax
+ mov es, ax
+ mov ss, ax
+ jmp far [rel test_compat_reload_far]
+
+test_compat_reloaded64:
+ cmp qword [rel test_compat_result], 0x600D32B1
+ jne .fail
+ mov ax, cs
+ cmp ax, KERNEL_STRUCTURE_GDT.cs_ring0
+ jne .fail
+ mov ax, ds
+ cmp ax, KERNEL_STRUCTURE_GDT.ds_ring0
+ jne .fail
+ sti
+ xor eax, eax
+ ret
+.fail:
+ sti
+ mov eax, 1
+ ret
+
+ [bits 32]
+test_compat_entry32:
+ mov ax, 0x18
+ mov ds, ax
+ mov es, ax
+ mov ss, ax
+
+ mov ax, cs
+ cmp ax, 0x10
+ jne .fail32
+ and al, 3
+ jnz .fail32
+
+ mov al, byte [test_compat_gdt + 0x10 + 5]
+ and al, 0xFE
+ cmp al, 0x9A
+ jne .fail32
+ mov al, byte [test_compat_gdt + 0x10 + 6]
+ and al, 0x60
+ cmp al, 0x40
+ jne .fail32
+
+ mov eax, cr0
+ and eax, 0x80000001
+ cmp eax, 0x80000001
+ jne .fail32
+ mov eax, cr4
+ test eax, 1 << 5
+ jz .fail32
+
+ mov ecx, 0xC0000080
+ rdmsr
+ and eax, 0x500
+ cmp eax, 0x500
+ jne .fail32
+
+ ; default push operand size is 32-bit in compatibility mode
+ mov eax, esp
+ mov ebx, 0x13579BDF
+ push ebx
+ mov ecx, esp
+ sub eax, ecx
+ cmp eax, 4
+ jne .fail32
+ pop ebx
+ cmp ebx, 0x13579BDF
+ jne .fail32
+
+ mov dword [test_compat_result], 0x600D32B1
+ jmp 0x08:test_compat_return64
+.fail32:
+ mov dword [test_compat_result], 0xBAD32B1
+ jmp 0x08:test_compat_return64
+ [bits 64]
+
 ; embedded files are present and readable through the VFS
 test_vfs_builtin_files:
  cli
@@ -1635,6 +1804,10 @@ test_name_sb16_optional_state db "sb16_optional_state", 0
 test_name_storage_device_state db "storage_device_state", 0
 test_name_network_stack_state db "network_stack_state", 0
 test_name_gdt_idt_descriptors db "gdt_idt_descriptors", 0
+test_name_real_mode_boot db "real_mode_boot", 0
+test_name_protected_mode_boot db "protected_mode_boot", 0
+test_name_long_mode_state db "long_mode_state", 0
+test_name_compatibility_mode_execution db "compatibility_mode_execution", 0
 test_name_vfs_builtin_files db "vfs_builtin_files", 0
 test_name_ps2_keyboard_ring_fifo db "ps2_keyboard_ring_fifo", 0
 test_name_pci_enumeration_state db "pci_enumeration_state", 0
@@ -1715,5 +1888,26 @@ test_rtc_start dq 0
 test_rtc_before_sleep dq 0
 test_ps2_head dq 0
 test_ps2_tail dq 0
+test_boot_mode_mask dq 0
+test_compat_result dq 0
 test_passed_count dq 0
 test_failed_count dq 0
+
+ align 16, db STATIC_NOTHING
+test_compat_gdt:
+ dq 0x0000000000000000
+ dq 0x00AF9A000000FFFF
+ dq 0x00CF9A000000FFFF
+ dq 0x00CF92000000FFFF
+test_compat_gdt_end:
+test_compat_gdt_header:
+ dw test_compat_gdt_end - test_compat_gdt - 1
+ dq test_compat_gdt
+
+ align 8, db STATIC_NOTHING
+test_compat_enter_far:
+ dq test_compat_entry32
+ dw 0x10
+test_compat_reload_far:
+ dq test_compat_reloaded64
+ dw KERNEL_STRUCTURE_GDT.cs_ring0

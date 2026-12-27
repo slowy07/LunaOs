@@ -39,3 +39,33 @@ zero_protected_mode_entry:
  mov ds, ax ; data segment
  mov es, ax ; extra segment
  mov ss, ax ; stack segment
+
+%ifdef LUNA_TEST
+ ; confirm legacy 32-bit protected mode: PE set, PG clear, 32-bit D segments
+ mov eax, cr0
+ test eax, 1
+ jz .protected_mode_failed
+ test eax, 0x80000000
+ jnz .protected_mode_failed
+ mov ax, cs
+ cmp ax, 0x08
+ jne .protected_mode_failed
+ mov al, byte [zero_protected_mode_table_gdt_32bit + 8 + 5]
+ and al, 0xFE
+ cmp al, 0x98
+ jne .protected_mode_failed
+ mov al, byte [zero_protected_mode_table_gdt_32bit + 8 + 6]
+ and al, 0xF0
+ cmp al, 0xC0
+ jne .protected_mode_failed
+ mov al, byte [zero_protected_mode_table_gdt_32bit + 16 + 5]
+ and al, 0xFE
+ cmp al, 0x92
+ jne .protected_mode_failed
+ mov al, byte [zero_protected_mode_table_gdt_32bit + 16 + 6]
+ and al, 0xF0
+ cmp al, 0xC0
+ jne .protected_mode_failed
+ or byte [zero_boot_mode_mask], 2
+.protected_mode_failed:
+%endif

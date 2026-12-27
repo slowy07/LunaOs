@@ -12,6 +12,11 @@ zero_kernel:
  ; return information about the address of the ZERO_STRUCTURE_GRAPHICS_MODE_INFO_BLOCK table
  mov edx, dword [rel zero_graphics_mode_info_block_address]
 
+%ifdef LUNA_TEST
+ ; pass the boot mode checks to the kernel selftests
+ movzx r8d, byte [rel zero_boot_mode_mask]
+%endif
+
  ; clear the remaining registers
  xor eax, eax
  xor ecx, ecx

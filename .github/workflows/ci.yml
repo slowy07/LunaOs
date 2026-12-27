@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout LunaOs
+        uses: actions/checkout@v4
+        with:
+          path: LunaOs
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            cmake g++ make nasm python3 qemu-system-x86
+
+      - name: Clone LunaOs-KUnit
+        run: git clone https://github.com/slowy07/LunaOs-KUnit.git LunaOs-KUnit
+
+      - name: Build LunaOs
+        run: make -C LunaOs
+
+      - name: Configure and build LunaOs-KUnit
+        run: |
+          cmake -S LunaOs-KUnit -B LunaOs-KUnit/build -DLUNAOS_ROOT="$PWD/LunaOs"
+          cmake --build LunaOs-KUnit/build
+
+      - name: Run kernel and KUnit tests
+        run: |
+          ctest --test-dir LunaOs-KUnit/build -N | tee ctest-tests.txt
+          grep -q core_library ctest-tests.txt
+          grep -q lunaos_qemu_selftests ctest-tests.txt
+          ctest --test-dir LunaOs-KUnit/build --output-on-failure

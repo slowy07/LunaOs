@@ -12,7 +12,7 @@ APPS = fetch free init wello cat console hello ls lulu redia shell calculator te
 # free and a stale binary is not.
 ALL_ASM := $(shell find . -name '*.asm' -not -path './build/*')
 
-.PHONY: all run-qemu debug clean
+.PHONY: all run-qemu debug clean test
 
 all: build/luna_disk.raw
 
@@ -77,6 +77,31 @@ debug: build/luna_disk.raw
 	qemu-system-x86_64 -drive file=build/luna_disk.raw,media=disk,format=raw \
 	  -m 16 -smp 2 -rtc base=localtime -device sb16 -s -S &
 	gdb -x debug.gdb
+
+build/test:
+	mkdir -p build/test
+
+build/test/kernel: kernel.asm $(KERNEL_VFS_DEPS) $(ALL_ASM) | build/test
+	nasm -f bin $< -o $@ -dLUNA_TEST
+
+TEST_KERNEL_SIZE = $(shell wc -c < build/test/kernel)
+
+build/test/luna_stage2: luna/luna.asm build/test/kernel Makefile | build/test
+	nasm -f bin $< -o $@ \
+	  -dKERNEL_FILE_SIZE_bytes=$(TEST_KERNEL_SIZE) \
+	  -dSELECTED_VIDEO_WIDTH_pixel=$(WIDTH) \
+	  -dSELECTED_VIDEO_HEIGHT_pixel=$(HEIGHT)
+
+TEST_STAGE2_SIZE = $(shell wc -c < build/test/luna_stage2)
+
+build/test/bootsector: luna/bootsector.asm build/test/luna_stage2 | build/test
+	nasm -f bin $< -o $@ -dZERO_FILE_SIZE_bytes=$(TEST_STAGE2_SIZE)
+
+build/test/luna_disk_test.raw: disk.asm build/test/bootsector build/test/luna_stage2 build/test/kernel | build/test
+	nasm -f bin $< -o $@ -dLUNA_TEST
+
+test: build/test/luna_disk_test.raw
+	python3 tests/qemu_smoke.py --disk $<
 
 clean:
 	rm -rf build

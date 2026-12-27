@@ -56,6 +56,10 @@ kernel:
  %include "kernel/library/page_align_up.asm"
  %include "kernel/library/page_from_size.asm"
 
+%ifdef LUNA_TEST
+ %include "kernel/test.asm"
+%endif
+
 ; move the system kernel code up to a full page boundary
  align STATIC_PAGE_SIZE_byte
 

@@ -24,6 +24,12 @@ kernel_init_ap_count dw STATIC_EMPTY
 kernel_init_apic_id_highest db STATIC_EMPTY
 
 kernel_init_services_list:
+%ifdef LUNA_TEST
+ dq kernel_test
+ dq kernel_test_end - kernel_test
+ db 4
+ db "test"
+%endif
  dq kernel_gc
  dq kernel_gc_end - kernel_gc
  db 17

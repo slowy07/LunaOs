@@ -40,7 +40,7 @@ Kernel selftests boot a test-only image under QEMU:
 make test
 ```
 
-The test build writes to `build/test/` and runs 20 cases covering memory, VFS, IPC, streams, tasks, RTC, DMA, SB16, storage, networking, GDT/IDT descriptors, boot modes, PS/2 keyboard input, and PCI enumeration. See [tests/README.md](tests/README.md) for the QEMU variants and serial output format.
+The test build writes to `build/test/` and runs 21 cases covering memory, page validation, VFS, IPC, streams, tasks, RTC, DMA, SB16, storage, networking, GDT/IDT descriptors, boot modes, PS/2 keyboard input, and PCI enumeration. See [tests/README.md](tests/README.md) for the QEMU variants and serial output format.
 
 Native host tests for `kernel/library.asm` live in the sibling `LunaOs-KUnit` project. They assemble the core library with NASM and execute its routines through a small x86-64 invocation shim, without booting QEMU:
 

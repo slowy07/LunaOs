@@ -15,6 +15,7 @@ EXPECTED_CASES: tuple[str, ...] = (
     "memory_alloc_release",
     "page_reserve_release",
     "page_map_purge",
+    "page_user_validate",
     "vfs_file_roundtrip",
     "ipc_order_ownership_expiry",
     "stream_circular_fifo",

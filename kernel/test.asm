@@ -399,8 +399,15 @@ test_page_user_validate:
  call kernel_page_map_logical
  jc .fail
 
- ; keep the kernel mapped while the temporary table is active
- mov rsi, qword [rel kernel_page_pml4_address]
+ ; keep the running task stack and the kernel mapped while the temporary table is active
+ call kernel_task_active
+ jz .fail
+ mov qword [rel test_task_pointer], rdi
+ mov rax, qword [rdi + KERNEL_TASK_STRUCTURE.flags]
+ mov qword [rel test_saved_flags], rax
+ and qword [rdi + KERNEL_TASK_STRUCTURE.flags], ~KERNEL_TASK_FLAG_service
+
+ mov rsi, qword [rdi + KERNEL_TASK_STRUCTURE.cr3]
  mov rdi, qword [rel test_page_table]
  call kernel_page_merge
 
@@ -408,13 +415,6 @@ test_page_user_validate:
  mov qword [rel test_saved_cr3], rax
  mov rax, qword [rel test_page_table]
  mov cr3, rax
-
- call kernel_task_active
- jz .fail_switched
- mov qword [rel test_task_pointer], rdi
- mov rax, qword [rdi + KERNEL_TASK_STRUCTURE.flags]
- mov qword [rel test_saved_flags], rax
- and qword [rdi + KERNEL_TASK_STRUCTURE.flags], ~KERNEL_TASK_FLAG_service
 
  ; read spanning the read-only and writable pages is allowed
  mov rdi, SOFTWARE_BASE_address + STATIC_PAGE_SIZE_byte - 0x20

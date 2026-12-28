@@ -41,6 +41,8 @@ PANIC_PATTERNS: tuple[str, ...] = (
     "kernel debug dump",
 )
 
+DONE_PATTERN = re.compile(r"LUNA_TEST_DONE passed=(\d+) failed=(\d+)")
+
 
 @dataclass(frozen=True)
 class Variant:
@@ -96,9 +98,7 @@ def parse_log(
             name, sep, detail = rest.partition(" code=")
             failed.append((name, detail if sep else ""))
         elif line.startswith("LUNA_TEST_DONE "):
-            match = re.fullmatch(
-                r"LUNA_TEST_DONE passed=(\d+) failed=(\d+)", line
-            )
+            match = DONE_PATTERN.fullmatch(line)
             if match:
                 done.append((int(match.group(1)), int(match.group(2))))
             else:
@@ -153,7 +153,7 @@ def run_variant(
             try:
                 while True:
                     text = serial_log.read_text(errors="replace") if serial_log.exists() else ""
-                    if "LUNA_TEST_DONE " in text:
+                    if DONE_PATTERN.search(text):
                         break
                     if proc.poll() is not None:
                         break

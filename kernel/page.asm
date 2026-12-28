@@ -318,6 +318,159 @@ kernel_page_convert:
  macro_debug "kernel_page_convert"
 
 ; input:
+;	rdi - start address of the user buffer
+;	rcx - size of the buffer in Bytes
+;	r8b - non-zero when the caller writes into the buffer
+; output:
+;	CF flag - if the buffer is not user mapped with the required access
+; notes:
+;	services bypass the check because they legitimately pass kernel pointers;
+;	regular processes must supply addresses inside mapped user pages
+kernel_page_user_validate:
+ ; preserve the original registers
+ push rax
+ push rbx
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+ push r9
+ push r10
+ push r11
+
+ ; empty ranges are not valid buffers
+ test rcx, rcx
+ jz .error
+
+ ; services may pass kernel addresses
+ call kernel_task_active
+ jz .error
+ test qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+ jnz .success
+
+ ; restore the buffer start and size after kernel_task_active
+ mov rdi, qword [rsp + STATIC_QWORD_SIZE_byte * 0x04]
+ mov rcx, qword [rsp + STATIC_QWORD_SIZE_byte * 0x07]
+
+ ; compute the first and last page of the range and reject overflow
+ mov rax, rdi
+ add rax, rcx
+ jc .error
+ dec rax
+ mov rdx, rdi
+ shr rdx, STATIC_PAGE_SIZE_shift
+ shl rdx, STATIC_PAGE_SIZE_shift
+ mov r10, rax
+ shr r10, STATIC_PAGE_SIZE_shift
+ shl r10, STATIC_PAGE_SIZE_shift
+
+ ; only the user software region and stack page are valid user addresses
+ mov rbx, SOFTWARE_BASE_address
+ cmp rdx, rbx
+ jb .error
+ mov rbx, SOFTWARE_STACK_pointer
+ cmp r10, rbx
+ jae .error
+
+ ; walk the current page tables for each page in the range
+ mov r11, cr3
+ and r11w, STATIC_PAGE_mask
+
+.page:
+ ; PML4 record
+ mov rax, rdx
+ shr rax, 39
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rax, r11
+ mov r9, qword [rax]
+ test r9b, KERNEL_PAGE_FLAG_available
+ jz .error
+ test r9b, KERNEL_PAGE_FLAG_user
+ jz .error
+ and r9w, STATIC_PAGE_mask
+
+ ; PML3 record
+ mov rax, rdx
+ shr rax, 30
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rax, r9
+ mov r9, qword [rax]
+ test r9b, KERNEL_PAGE_FLAG_available
+ jz .error
+ test r9b, KERNEL_PAGE_FLAG_user
+ jz .error
+ test r9b, KERNEL_PAGE_FLAG_length
+ jnz .error
+ and r9w, STATIC_PAGE_mask
+
+ ; PML2 record
+ mov rax, rdx
+ shr rax, 21
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rax, r9
+ mov r9, qword [rax]
+ test r9b, KERNEL_PAGE_FLAG_available
+ jz .error
+ test r9b, KERNEL_PAGE_FLAG_user
+ jz .error
+ test r9b, KERNEL_PAGE_FLAG_length
+ jnz .error
+ and r9w, STATIC_PAGE_mask
+
+ ; PML1 record
+ mov rax, rdx
+ shr rax, STATIC_PAGE_SIZE_shift
+ and eax, KERNEL_PAGE_RECORDS_amount - 1
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rax, r9
+ mov r9, qword [rax]
+ test r9b, KERNEL_PAGE_FLAG_available
+ jz .error
+ test r9b, KERNEL_PAGE_FLAG_user
+ jz .error
+
+ ; require write permission when requested
+ cmp byte [rsp + STATIC_QWORD_SIZE_byte * 0x03], STATIC_EMPTY
+ je .page_next
+ test r9b, KERNEL_PAGE_FLAG_write
+ jz .error
+
+.page_next:
+ cmp rdx, r10
+ je .success
+ add rdx, STATIC_PAGE_SIZE_byte
+ jmp .page
+
+.success:
+ clc
+ jmp .restore
+
+.error:
+ stc
+
+.restore:
+ ; restore the original registers
+ pop r11
+ pop r10
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rbx
+ pop rax
+
+ ; return from the procedure
+ ret
+
+ macro_debug "kernel_page_user_validate"
+
+; input:
 ;	rdi - pointer to the page
 ; output:
 ;	ZF flag - if empty

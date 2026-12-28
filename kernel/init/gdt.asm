@@ -17,7 +17,7 @@
 kernel_init_gdt:
  ; reserve room for the Global Descriptor Table
  call kernel_memory_alloc_page
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; clear the GDT table and save its address
  call kernel_page_drain

@@ -32,6 +32,26 @@ curl http://127.0.0.1:8080/       # HTTP 200, LunaOS page
 curl http://127.0.0.1:8080/nope  # HTTP 404
 ```
 
+## Testing
+
+Kernel selftests boot a test-only image under QEMU:
+
+```sh
+make test
+```
+
+The test build writes to `build/test/` and runs 20 cases covering memory, VFS, IPC, streams, tasks, RTC, DMA, SB16, storage, networking, GDT/IDT descriptors, boot modes, PS/2 keyboard input, and PCI enumeration. See [tests/README.md](tests/README.md) for the QEMU variants and serial output format.
+
+Native host tests for `kernel/library.asm` live in the sibling `LunaOs-KUnit` project. They assemble the core library with NASM and execute its routines through a small x86-64 invocation shim, without booting QEMU:
+
+```sh
+cmake -S ../LunaOs-KUnit -B ../LunaOs-KUnit/build -DLUNAOS_ROOT="$PWD"
+cmake --build ../LunaOs-KUnit/build
+ctest --test-dir ../LunaOs-KUnit/build --output-on-failure
+```
+
+`ctest` runs both `core_library` and `lunaos_qemu_selftests`. The native suite covers page helpers, bit search, string operations, number formatting and parsing, value-to-size conversion, xorshift32, color blending and inversion, Bresenham lines, terminal rendering and cursor behavior, and Bosu window and element rendering.
+
 ## Shell
 
 The shell runs as `/bin/shell` and prompts with `root@lunaos:<cwd>$`. Internal commands are `clear`, `exit`, `cd`, `echo`, `kill`, `pidof`, `mkdir`, `rm`, `rmdir`, and `help`. `rm` removes files, `rm -r` or `rm -rf` removes directories recursively, and `rmdir` removes an empty directory. Anything else is treated as a program name under `/bin/`.
@@ -46,6 +66,7 @@ Module docs live in a `docs/` directory next to the code they describe.
 | `kernel/docs/kernel.txt` | Kernel entry, boot flow, memory layout, include order |
 | `kernel/docs/init.txt` | Kernel init chain and AP boot path |
 | `kernel/docs/data.txt` | Kernel globals, GDT/TSS/IDT headers, video state |
+| `kernel/docs/panic.txt` | Kernel panic diagnostic report, state, and formatter |
 | `kernel/docs/vfs.txt` | VFS knots, path resolution, file data blocks, file ops |
 | `kernel/docs/service.txt` | Syscall classes, IDs, flags, and calling conventions |
 | `kernel/docs/exec.txt` | Process loading, address space layout, iretq frame |
@@ -60,6 +81,7 @@ Module docs live in a `docs/` directory next to the code they describe.
 | `kernel/driver/docs/serial.txt` | COM1 driver |
 | `kernel/driver/docs/dma.txt` | ISA DMA controller driver, channels, and API |
 | `kernel/driver/docs/sb16.txt` | Sound Blaster 16 ISA DMA playback client |
+| `tests/README.md` | QEMU selftest harness and native core library test coverage |
 
 ## Applications
 
@@ -103,6 +125,7 @@ Security reports are covered in [SECURITY.md](SECURITY.md).
 | GDT | [wiki.osdev.org/GDT_Tutorial](https://wiki.osdev.org/GDT_Tutorial) |
 | IDT | [wiki.osdev.org/IDT](https://wiki.osdev.org/IDT) |
 | RTC / CMOS | [wiki.osdev.org/RTC](https://wiki.osdev.org/RTC) |
+| Kernel panic | [wiki.osdev.org/Kernel_Panic](https://wiki.osdev.org/Kernel_Panic) |
 | ISA DMA | [wiki.osdev.org/ISA_DMA](https://wiki.osdev.org/ISA_DMA) |
 | Sound Blaster 16 | [wiki.osdev.org/Sound_Blaster_16](https://wiki.osdev.org/Sound_Blaster_16) |
 | SMP | [wiki.osdev.org/SMP](https://wiki.osdev.org/SMP) |

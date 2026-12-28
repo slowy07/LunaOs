@@ -125,7 +125,7 @@ kernel_init_acpi:
 
 .error:
  ; display the message
- jmp kernel_panic
+ call kernel_panic
 
 .rsdp_found:
  ; save the pointer to the RSDP or XSDP header

@@ -6,7 +6,7 @@ kernel_init_library:
  mov ecx, kernel_init_library_file_end - kernel_init_library_file
  call library_page_from_size
  call kernel_page_map_logical
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; move the libraries to their target location
  mov ecx, (kernel_init_library_file_end - kernel_init_library_file) >> STATIC_DIVIDE_BY_8_shift

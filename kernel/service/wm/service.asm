@@ -17,6 +17,23 @@ kernel_wm_irq:
  ; disable the Direction Flag
  cld
 
+ ; validate the caller-supplied window structure before any handler uses it
+ push rax
+ push rcx
+ push rdi
+ push r8
+ mov rdi, rsi
+ mov rcx, KERNEL_WM_OBJECT_SOURCE_SIZE
+ xor r8d, r8d
+ cmp al, KERNEL_WM_WINDOW_create
+ sete r8b
+ call kernel_page_user_validate
+ pop r8
+ pop rdi
+ pop rcx
+ pop rax
+ jc .error
+
  ; destroy the object?
  cmp al, KERNEL_WM_WINDOW_close
  je .window_close ; yes

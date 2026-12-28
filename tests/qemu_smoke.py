@@ -36,6 +36,7 @@ EXPECTED_CASES: tuple[str, ...] = (
 
 PANIC_PATTERNS: tuple[str, ...] = (
     "Error:",
+    "KERNEL PANIC",
     "kernel debug dump",
 )
 

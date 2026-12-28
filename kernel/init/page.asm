@@ -2,7 +2,7 @@
 kernel_init_page:
  ; prepare room for the kernel PML4 table
  call kernel_memory_alloc_page
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; clear all the entries in the PML4 table and remember its address
  call kernel_page_drain
@@ -18,14 +18,14 @@ kernel_init_page:
  mov rcx, qword [rel kernel_page_total_count] ; size of the area in pages
  mov r11, rdi ; target location in the kernel PML4 table
  call kernel_page_map_physical ; describe 1:1
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; create the kernel stack/"context stack"
  ; the kernel gets the first half of the logical memory area
  mov rax, KERNEL_STACK_address
  mov ecx, KERNEL_STACK_SIZE_byte >> STATIC_DIVIDE_BY_PAGE_shift
  call kernel_page_map_logical
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; https://forum.osdev.org/viewtopic.php?f=1&t=29034
  ; https://wiki.osdev.org/Paging
@@ -40,7 +40,7 @@ kernel_init_page:
  mov rcx, qword [rel kernel_video_size_byte]
  call library_page_from_size
  call kernel_page_map_physical
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; map the physical memory area of the APIC table
  mov rax, qword [rel kernel_apic_base_address]
@@ -48,13 +48,13 @@ kernel_init_page:
  mov ecx, dword [rel kernel_apic_size] ; size of the area in bytes
  call library_page_from_size
  call kernel_page_map_physical
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; map the physical memory area of the I/O APIC table
  mov eax, dword [rel kernel_io_apic_base_address]
  mov ecx, STATIC_PAGE_SIZE_byte >> STATIC_PAGE_SIZE_shift
  call kernel_page_map_physical
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; reload the paging onto our own/newly created tables
  mov rax, rdi

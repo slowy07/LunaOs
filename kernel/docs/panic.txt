@@ -1,0 +1,66 @@
+KERNEL PANIC DIAGNOSTIC
+Files: kernel/panic.asm, kernel/library/panic.asm
+
+OVERVIEW
+kernel_panic reports an unrecoverable error on COM1, disables interrupts
+and parks the CPU in a halt loop. The report contains the panic message
+and a snapshot of the interrupted CPU state. It avoids the scheduler,
+VFS and mapped support library, so it works during early initialisation
+after COM1 is ready.
+
+ENTRY POINTS
+  kernel_panic
+    Input: RSI - pointer to a null-terminated error message.
+    Captures the GPRs, RFLAGS, entry RSP and the return address as RIP,
+    formats the report and writes it on COM1.
+
+  kernel_panic_memory
+    Loads kernel_init_string_error_memory_low into RSI and enters
+    kernel_panic. Init code calls it through the
+    macro_panic_memory_if_carry macro in kernel/macro/debug.asm so the
+    panic call site has a valid return address.
+
+REPORT FORMAT
+  *** KERNEL PANIC ***
+  message: <message>
+  rax=... rbx=... rcx=... rdx=...
+  rsi=... rdi=... rbp=... rsp=...
+  r8 =... r9 =... r10=... r11=...
+  r12=... r13=... r14=... r15=...
+  rip=... rflags=...
+  system halted
+
+  A null message pointer prints "(no message)". GPR values and RIP are
+  uppercase 16-digit hexadecimal values. rsp is the stack pointer at
+  entry to kernel_panic.
+
+PANIC STATE (LIBRARY_PANIC_STRUCTURE)
+  .message  8 bytes  pointer to the error message
+  .rax      8 bytes
+  .rbx      8 bytes
+  .rcx      8 bytes
+  .rdx      8 bytes
+  .rsi      8 bytes
+  .rdi      8 bytes
+  .rbp      8 bytes
+  .rsp      8 bytes
+  .r8 to .r15  8 bytes each
+  .rip      8 bytes  caller return address
+  .rflags   8 bytes
+  Total size is 152 bytes.
+
+PANIC FORMATTER (library_panic_format)
+  Shared by kernel/panic.asm and kernel/library.asm; the library table
+  entry .panic_format exposes it to LunaOs-KUnit.
+    Input:  RDI - pointer to LIBRARY_PANIC_STRUCTURE
+            RSI - destination buffer
+    Output: RAX - number of characters written, excluding the null
+            terminator. The buffer is null-terminated.
+  The destination must hold at least LIBRARY_PANIC_BUFFER_SIZE (1024)
+  bytes. The formatter is also used by native tests with their own
+  panic state and output buffer.
+
+RELATED EXCEPTION DUMP
+  kernel_debug_dump in kernel/debug.asm still handles CPU exceptions. It
+  reports the task name and PID, exception-frame RIP and registers on
+  COM1, then the exception handlers halt the CPU.

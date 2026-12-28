@@ -19,3 +19,20 @@ passes only when all 20 named cases report pass and no failure or panic
 output appears.
 
 Requirements: `nasm`, `make`, `python3`, and `qemu-system-x86_64`.
+
+## Native core library tests
+
+`LunaOs-KUnit` tests `kernel/library.asm` on the host without booting QEMU. It assembles the library with NASM and calls routines through a small x86-64 invocation shim. From a checkout next to `LunaOs`:
+
+```sh
+cmake -S ../LunaOs-KUnit -B ../LunaOs-KUnit/build -DLUNAOS_ROOT="$PWD"
+cmake --build ../LunaOs-KUnit/build
+ctest --test-dir ../LunaOs-KUnit/build --output-on-failure
+```
+
+`ctest` runs two suites:
+
+- `core_library`: native tests for page helpers, bit search, string operations, number formatting and parsing, value-to-size conversion, xorshift32, color blending and inversion, Bresenham lines, terminal rendering and cursor behavior, Bosu window and element rendering, and kernel panic diagnostic formatting.
+- `lunaos_qemu_selftests`: runs `make test` in `LunaOs` for the QEMU kernel selftests above.
+
+Requirements for the native suite: `cmake`, a C++20 compiler, and `nasm`.

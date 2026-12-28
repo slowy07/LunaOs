@@ -18,7 +18,7 @@ kernel_init_network:
 
  ; reserve room for the port table
  call kernel_memory_alloc_page
- jc kernel_panic ; out of memory
+ macro_panic_memory_if_carry ; out of memory
 
  ; clear the table and remember the pointer
  call kernel_page_drain
@@ -26,7 +26,7 @@ kernel_init_network:
 
  ; reserve room for the TCP/IP stack
  call kernel_memory_alloc_page
- jc kernel_panic ; out of memory
+ macro_panic_memory_if_carry ; out of memory
 
  ; clear the table and remember the pointer
  call kernel_page_drain

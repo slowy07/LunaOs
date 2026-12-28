@@ -11,7 +11,7 @@
 kernel_init_vfs:
  ; prepare room for the volume tables
  call kernel_memory_alloc_page
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; clear the area and save the root directory pointer
  call kernel_page_drain

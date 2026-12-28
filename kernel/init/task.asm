@@ -15,7 +15,7 @@ kernel_init_task:
 
  ; reserve an area of the given size
  call kernel_memory_alloc
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; save the address of the active task list
  call kernel_page_drain_few ; clear the area
@@ -27,7 +27,7 @@ kernel_init_task:
  shl ecx, STATIC_MULTIPLE_BY_8_shift
  call library_page_from_size
  call kernel_memory_alloc
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
  call kernel_page_drain_few
  mov qword [rel kernel_task_idle_list], rdi
 
@@ -36,7 +36,7 @@ kernel_init_task:
 
  ; prepare room for the task queue
  call kernel_memory_alloc_page
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; clear the task queue
  call kernel_page_drain
@@ -61,7 +61,7 @@ kernel_init_task:
  mov r11, qword [rel kernel_page_pml4_address]
  mov rbx, KERNEL_STACK_pointer - (STATIC_QWORD_SIZE_byte * 0x14)
  call kernel_task_add
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; set the kernel working directory to /
  mov qword [rdi + KERNEL_TASK_STRUCTURE.knot], kernel_vfs_magicknot

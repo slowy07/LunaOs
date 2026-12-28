@@ -42,4 +42,5 @@ LIBRARY_BASE_address equ 0x0000700000000000
 .terminal_string resb 8
 .value_to_size resb 8
 .xorshift32 resb 8
+.panic_format resb 8
  endstruc

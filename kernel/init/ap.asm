@@ -48,7 +48,7 @@
 
  ; reserve room for the PML4 table of the logical processor
  call kernel_memory_alloc_page
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; clear the PML4 table
  call kernel_page_drain
@@ -62,7 +62,7 @@
  mov ecx, KERNEL_STACK_SIZE_byte >> STATIC_DIVIDE_BY_PAGE_shift
  mov r11, rdi ; add an entry to the PML4 of the logical processor
  call kernel_page_map_logical
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; map the rest of the memory space following the BSP
  mov rsi, qword [rel kernel_page_pml4_address]

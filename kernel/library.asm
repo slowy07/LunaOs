@@ -52,6 +52,7 @@ kernel_library:
 .terminal_string dq library_terminal_string
 .value_to_size dq library_value_to_size
 .xorshift32 dq library_xorshift32
+.panic_format dq library_panic_format
 
  %include "kernel/library/bit.asm"
  %include "kernel/library/bosu.asm"
@@ -62,6 +63,7 @@ kernel_library:
  %include "kernel/library/integer_to_string.asm"
  %include "kernel/library/page_align_up.asm"
  %include "kernel/library/page_from_size.asm"
+ %include "kernel/library/panic.asm"
  %include "kernel/library/string_compare.asm"
  %include "kernel/library/string_cut.asm"
  %include "kernel/library/string_digits.asm"

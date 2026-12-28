@@ -32,6 +32,7 @@ kernel_test:
  test_run test_name_memory_alloc_release, test_memory_alloc_release
  test_run test_name_page_reserve_release, test_page_reserve_release
  test_run test_name_page_map_purge, test_page_map_purge
+ test_run test_name_page_user_validate, test_page_user_validate
  test_run test_name_vfs_file_roundtrip, test_vfs_file_roundtrip
  test_run test_name_ipc_order_ownership_expiry, test_ipc_order_ownership_expiry
  test_run test_name_stream_circular_fifo, test_stream_circular_fifo
@@ -364,6 +365,150 @@ test_page_map_purge:
  sti
  xor eax, eax
  ret
+.fail:
+ sti
+ mov eax, 1
+ ret
+
+; user buffer validation against a temporary process page table
+test_page_user_validate:
+ cli
+
+ mov rax, qword [rel kernel_page_free_count]
+ mov qword [rel test_free_before], rax
+
+ ; temporary PML4 table
+ xor ebp, ebp
+ call kernel_memory_alloc_page
+ jc .fail
+ mov qword [rel test_page_table], rdi
+ call kernel_page_drain
+
+ ; first page is user readable only, second page is writable
+ mov rax, SOFTWARE_BASE_address
+ mov bx, KERNEL_PAGE_FLAG_available | KERNEL_PAGE_FLAG_user
+ mov rcx, 1
+ mov r11, qword [rel test_page_table]
+ call kernel_page_map_logical
+ jc .fail
+
+ mov rax, SOFTWARE_BASE_address + STATIC_PAGE_SIZE_byte
+ mov bx, KERNEL_PAGE_FLAG_available | KERNEL_PAGE_FLAG_user | KERNEL_PAGE_FLAG_write
+ mov rcx, 1
+ mov r11, qword [rel test_page_table]
+ call kernel_page_map_logical
+ jc .fail
+
+ ; keep the kernel mapped while the temporary table is active
+ mov rsi, qword [rel kernel_page_pml4_address]
+ mov rdi, qword [rel test_page_table]
+ call kernel_page_merge
+
+ mov rax, cr3
+ mov qword [rel test_saved_cr3], rax
+ mov rax, qword [rel test_page_table]
+ mov cr3, rax
+
+ call kernel_task_active
+ jz .fail_switched
+ mov qword [rel test_task_pointer], rdi
+ mov rax, qword [rdi + KERNEL_TASK_STRUCTURE.flags]
+ mov qword [rel test_saved_flags], rax
+ and qword [rdi + KERNEL_TASK_STRUCTURE.flags], ~KERNEL_TASK_FLAG_service
+
+ ; read spanning the read-only and writable pages is allowed
+ mov rdi, SOFTWARE_BASE_address + STATIC_PAGE_SIZE_byte - 0x20
+ mov rcx, 0x40
+ xor r8d, r8d
+ call kernel_page_user_validate
+ jc .fail_service_cleared
+
+ ; writing the writable page is allowed
+ mov rdi, SOFTWARE_BASE_address + STATIC_PAGE_SIZE_byte
+ mov rcx, 0x40
+ mov r8d, 1
+ call kernel_page_user_validate
+ jc .fail_service_cleared
+
+ ; writing the read-only page is rejected
+ mov rdi, SOFTWARE_BASE_address
+ mov rcx, 0x40
+ mov r8d, 1
+ call kernel_page_user_validate
+ jnc .fail_service_cleared
+
+ ; writing a range that starts in the read-only page is rejected
+ mov rdi, SOFTWARE_BASE_address + STATIC_PAGE_SIZE_byte - 0x20
+ mov rcx, 0x40
+ mov r8d, 1
+ call kernel_page_user_validate
+ jnc .fail_service_cleared
+
+ ; unmapped pages and ranges outside the user areas are rejected
+ mov rdi, SOFTWARE_BASE_address + STATIC_PAGE_SIZE_byte * 0x02
+ mov rcx, 0x10
+ xor r8d, r8d
+ call kernel_page_user_validate
+ jnc .fail_service_cleared
+
+ mov rdi, SOFTWARE_BASE_address - 0x01
+ mov rcx, 0x01
+ call kernel_page_user_validate
+ jnc .fail_service_cleared
+
+ mov rdi, SOFTWARE_STACK_pointer
+ mov rcx, 0x10
+ call kernel_page_user_validate
+ jnc .fail_service_cleared
+
+ mov rdi, KERNEL_BASE_address
+ mov rcx, 0x10
+ call kernel_page_user_validate
+ jnc .fail_service_cleared
+
+ ; empty and wrap-around ranges are rejected
+ mov rdi, SOFTWARE_BASE_address
+ mov rcx, 0
+ call kernel_page_user_validate
+ jnc .fail_service_cleared
+
+ mov rdi, 0xFFFFFFFFFFFFFFF0
+ mov rcx, 0x20
+ call kernel_page_user_validate
+ jnc .fail_service_cleared
+
+ ; restore the task state and address space
+ mov rdi, qword [rel test_task_pointer]
+ mov rax, qword [rel test_saved_flags]
+ mov qword [rdi + KERNEL_TASK_STRUCTURE.flags], rax
+ mov rax, qword [rel test_saved_cr3]
+ mov cr3, rax
+
+ ; free the temporary page table and verify the allocator counters
+ mov rax, SOFTWARE_BASE_address
+ mov rcx, 1
+ mov r11, qword [rel test_page_table]
+ call kernel_page_purge
+ jc .fail
+
+ mov rdi, qword [rel test_page_table]
+ call kernel_memory_release_page
+ jc .fail
+
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ sti
+ xor eax, eax
+ ret
+
+.fail_service_cleared:
+ mov rdi, qword [rel test_task_pointer]
+ or qword [rdi + KERNEL_TASK_STRUCTURE.flags], KERNEL_TASK_FLAG_service
+.fail_switched:
+ mov rax, qword [rel test_saved_cr3]
+ mov cr3, rax
 .fail:
  sti
  mov eax, 1
@@ -1794,6 +1939,7 @@ test_msg_done_failed db " failed=", 0
 test_name_memory_alloc_release db "memory_alloc_release", 0
 test_name_page_reserve_release db "page_reserve_release", 0
 test_name_page_map_purge db "page_map_purge", 0
+test_name_page_user_validate db "page_user_validate", 0
 test_name_vfs_file_roundtrip db "vfs_file_roundtrip", 0
 test_name_ipc_order_ownership_expiry db "ipc_order_ownership_expiry", 0
 test_name_stream_circular_fifo db "stream_circular_fifo", 0
@@ -1869,6 +2015,9 @@ test_reserved_before dq 0
 test_paged_before dq 0
 test_area dq 0
 test_page_table dq 0
+test_saved_cr3 dq 0
+test_task_pointer dq 0
+test_saved_flags dq 0
 test_vfs_parent dq 0
 test_vfs_leaf dq 0
 test_vfs_leaf_len dq 0

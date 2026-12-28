@@ -11,7 +11,7 @@ kernel_init_smp:
  mov r11, qword [rel kernel_page_pml4_address]
  call library_page_from_size
  call kernel_page_map_physical
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; load the boot code for the logical processors
  mov ecx, kernel_init_boot_file_end - kernel_init_boot_file
@@ -29,7 +29,7 @@ kernel_init_smp:
  xor eax, eax
  lodsb
  call kernel_memory_alloc_page
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
  lea rbx, [rel kernel_init_ap_stack_table]
  mov qword [rbx + rax * STATIC_QWORD_SIZE_byte], rdi
  jmp .stack_alloc

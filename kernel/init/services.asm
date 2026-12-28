@@ -16,7 +16,7 @@ kernel_init_services:
 
  ; reserve room for the service PML4 table
  call kernel_memory_alloc_page
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; remove every entry from the table
  call kernel_page_drain
@@ -30,7 +30,7 @@ kernel_init_services:
  mov rcx, KERNEL_STACK_SIZE_byte >> STATIC_DIVIDE_BY_PAGE_shift
  mov r11, rdi
  call kernel_page_map_logical
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; place the prepared hardware interrupt return data on the top of the service stack
  mov rdi, qword [r8] ; fetch the start address of the stack area from the PML1 table row
@@ -75,7 +75,7 @@ kernel_init_services:
  push rcx ; remember the number of characters in the process name
  add rsi, KERNEL_INIT_STRUCTURE_SERVICE.name
  call kernel_task_add
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; attach the default output stream
  mov rax, qword [rel kernel_stream_out_default]

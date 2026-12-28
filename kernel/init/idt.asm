@@ -7,7 +7,7 @@
 kernel_init_idt:
  ; reserve room for the Interrupt Descriptor Table
  call kernel_memory_alloc_page
- jc kernel_panic_memory
+ macro_panic_memory_if_carry
 
  ; clear the IDT table and save its address
  call kernel_page_drain

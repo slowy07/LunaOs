@@ -74,8 +74,9 @@ kernel_init_ps2:
  je .done ; yes
 
 .error:
- ; stop any further execution of the initialisation code
- jmp $
+ ; report the failed PS/2 controller setup and halt
+ mov rsi, kernel_init_string_error_ps2
+ call kernel_panic
 
 .done:
  ; enable the keyboard port

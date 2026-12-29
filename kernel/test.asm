@@ -26,6 +26,13 @@
 kernel_test:
  cld
 
+%ifdef LUNA_TEST_PANIC
+ ; read an unmapped address to exercise the page-fault panic path
+ xor eax, eax
+ mov rbx, qword [rax]
+ jmp $
+%endif
+
  lea rsi, [rel test_msg_begin]
  call driver_serial_send
 
@@ -1527,6 +1534,36 @@ test_gdt_idt_descriptors:
 
  lea rdi, [rdx + 0xFF * 16]
  cmp byte [rdi + 5], 0x8F
+ jne .fail
+
+ ; general protection fault handler
+ lea rdi, [rdx + 0x0D * 16]
+ cmp byte [rdi + 5], 0x8E
+ jne .fail
+ movzx rax, word [rdi]
+ movzx r8, word [rdi + 6]
+ shl r8, 16
+ or rax, r8
+ mov r8d, dword [rdi + 8]
+ shl r8, 32
+ or rax, r8
+ lea r9, [rel kernel_idt_exception_general_protection_fault]
+ cmp rax, r9
+ jne .fail
+
+ ; page fault handler
+ lea rdi, [rdx + 0x0E * 16]
+ cmp byte [rdi + 5], 0x8E
+ jne .fail
+ movzx rax, word [rdi]
+ movzx r8, word [rdi + 6]
+ shl r8, 16
+ or rax, r8
+ mov r8d, dword [rdi + 8]
+ shl r8, 32
+ or rax, r8
+ lea r9, [rel kernel_idt_exception_page_fault]
+ cmp rax, r9
  jne .fail
 
  sti

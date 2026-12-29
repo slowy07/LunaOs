@@ -42,6 +42,17 @@ PANIC_PATTERNS: tuple[str, ...] = (
 )
 
 DONE_PATTERN = re.compile(r"LUNA_TEST_DONE passed=(\d+) failed=(\d+)")
+PANIC_REPORT_PATTERN = re.compile(
+    r"\*\*\* KERNEL PANIC \*\*\*\n"
+    r"message: Error: page fault\.\n"
+    r"rax=[0-9A-F]{16} rbx=[0-9A-F]{16} rcx=[0-9A-F]{16} rdx=[0-9A-F]{16}\n"
+    r"rsi=[0-9A-F]{16} rdi=[0-9A-F]{16} rbp=[0-9A-F]{16} rsp=[0-9A-F]{16}\n"
+    r"r8 =[0-9A-F]{16} r9 =[0-9A-F]{16} r10=[0-9A-F]{16} r11=[0-9A-F]{16}\n"
+    r"r12=[0-9A-F]{16} r13=[0-9A-F]{16} r14=[0-9A-F]{16} r15=[0-9A-F]{16}\n"
+    r"rip=[0-9A-F]{16} rflags=[0-9A-F]{16}\n"
+    r"stack: (?:[0-9A-F]{16} ){7}[0-9A-F]{16}\n"
+    r"system halted\n"
+)
 
 
 @dataclass(frozen=True)
@@ -130,12 +141,30 @@ def validate_variant(text: str) -> list[str]:
     return errors
 
 
+def normalize_serial(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "")
+
+
+def validate_panic(text: str) -> list[str]:
+    normalized = normalize_serial(text)
+    errors = []
+    matches = PANIC_REPORT_PATTERN.findall(normalized)
+    if len(matches) != 1:
+        errors.append(f"expected one structured panic report, got {len(matches)}")
+    if "LUNA_TEST_DONE" in normalized:
+        errors.append("selftests continued after the panic")
+    return errors
+
+
 def tail(text: str, lines: int = 40) -> str:
     return "\n".join(text.splitlines()[-lines:])
 
 
 def run_variant(
-    variant: Variant, source_disk: Path, timeout: float
+    variant: Variant,
+    source_disk: Path,
+    timeout: float,
+    expect_panic: bool = False,
 ) -> tuple[float, list[str], str, str]:
     with tempfile.TemporaryDirectory(prefix="luna-test-") as tmp:
         tmpdir = Path(tmp)
@@ -153,7 +182,10 @@ def run_variant(
             try:
                 while True:
                     text = serial_log.read_text(errors="replace") if serial_log.exists() else ""
-                    if DONE_PATTERN.search(text):
+                    if expect_panic:
+                        if "system halted\n" in normalize_serial(text):
+                            break
+                    elif DONE_PATTERN.search(text):
                         break
                     if proc.poll() is not None:
                         break
@@ -172,6 +204,17 @@ def run_variant(
         elapsed = time.monotonic() - start
         text = serial_log.read_text(errors="replace") if serial_log.exists() else ""
         qemu_stderr = stderr_log.read_text(errors="replace")
+        if expect_panic:
+            errors = validate_panic(text)
+            if "system halted\n" not in normalize_serial(text):
+                if elapsed >= timeout:
+                    errors.append(f"timed out after {elapsed:.1f}s waiting for panic report")
+                elif proc.returncode not in (0, -15):
+                    errors.append(f"QEMU exited early with code {proc.returncode}")
+                else:
+                    errors.append("serial log ended without system halted")
+            return elapsed, errors, text, qemu_stderr
+
         errors = validate_variant(text)
         if "LUNA_TEST_DONE " not in text:
             if elapsed >= timeout:
@@ -192,12 +235,21 @@ def main() -> int:
         help="test kernel disk image to copy for each boot",
     )
     parser.add_argument(
+        "--panic-disk",
+        type=Path,
+        default=Path("build/test/panic/luna_disk_test.raw"),
+        help="deliberate page-fault test disk image",
+    )
+    parser.add_argument(
         "--timeout", type=float, default=40.0, help="seconds per boot"
     )
     args = parser.parse_args()
 
     if not args.disk.is_file():
         print(f"error: test disk not found: {args.disk}", file=sys.stderr)
+        return 2
+    if not args.panic_disk.is_file():
+        print(f"error: panic test disk not found: {args.panic_disk}", file=sys.stderr)
         return 2
 
     all_ok = True
@@ -222,6 +274,26 @@ def main() -> int:
                 f"[PASS] {variant.name} ({elapsed:.1f}s): "
                 f"{len(EXPECTED_CASES)} cases, 0 failed"
             )
+
+    panic_variant = Variant("panic_page_fault_16m", 16, False, False)
+    elapsed, errors, text, qemu_stderr = run_variant(
+        panic_variant, args.panic_disk, args.timeout, expect_panic=True
+    )
+    if errors:
+        all_ok = False
+        print(
+            f"[FAIL] {panic_variant.name} ({elapsed:.1f}s): "
+            + "; ".join(errors)
+        )
+        if text:
+            print("serial tail:")
+            print(tail(text))
+        if qemu_stderr.strip():
+            print("qemu stderr tail:")
+            print(tail(qemu_stderr))
+    else:
+        print(f"[PASS] {panic_variant.name} ({elapsed:.1f}s): page-fault panic report")
+
     return 0 if all_ok else 1
 
 

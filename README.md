@@ -40,7 +40,7 @@ Kernel selftests boot a test-only image under QEMU:
 make test
 ```
 
-The test build writes to `build/test/` and runs 21 cases covering memory, page validation, VFS, IPC, streams, tasks, RTC, DMA, SB16, storage, networking, GDT/IDT descriptors, boot modes, PS/2 keyboard input, and PCI enumeration. See [tests/README.md](tests/README.md) for the QEMU variants and serial output format.
+The test build writes to `build/test/` and runs 21 cases covering memory, page validation, VFS, IPC, streams, tasks, RTC, DMA, SB16, storage, networking, GDT/IDT descriptors, boot modes, PS/2 keyboard input, and PCI enumeration. A second test-only image deliberately triggers a page fault to verify the structured kernel panic report and halt path. See [tests/README.md](tests/README.md) for the QEMU variants and serial output format.
 
 Native host tests for `kernel/library.asm` live in the sibling `LunaOs-KUnit` project. They assemble the core library with NASM and execute its routines through a small x86-64 invocation shim, without booting QEMU:
 
@@ -50,7 +50,7 @@ cmake --build ../LunaOs-KUnit/build
 ctest --test-dir ../LunaOs-KUnit/build --output-on-failure
 ```
 
-`ctest` runs both `core_library` and `lunaos_qemu_selftests`. The native suite covers page helpers, bit search, string operations, number formatting and parsing, value-to-size conversion, xorshift32, color blending and inversion, Bresenham lines, terminal rendering and cursor behavior, and Bosu window and element rendering.
+`ctest` runs both `core_library` and `lunaos_qemu_selftests`. The native suite covers page helpers, bit search, string operations, number formatting and parsing, value-to-size conversion, xorshift32, color blending and inversion, Bresenham lines, terminal rendering and cursor behavior, Bosu window and element rendering, and kernel panic diagnostic formatting including message fallback, message truncation, register and stack snapshots.
 
 ## Shell
 

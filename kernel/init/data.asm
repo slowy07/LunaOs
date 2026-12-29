@@ -10,6 +10,7 @@ kernel_init_string_error_acpi_header db "Error: RSDP/XSDP not found.", STATIC_SC
 kernel_init_string_error_acpi db "Error: RSDT/XSDT not recognized.", STATIC_SCANCODE_TERMINATOR
 kernel_init_string_error_apic db "Error: APIC not found.", STATIC_SCANCODE_TERMINATOR
 kernel_init_string_error_ioapic db "Error: I/O APIC not found.", STATIC_SCANCODE_TERMINATOR
+kernel_init_string_error_ps2 db "Error: PS/2 controller initialisation failed.", STATIC_SCANCODE_TERMINATOR
 
 kernel_init_string_storage_ide_hd_path db "/dev/hd"
 kernel_init_string_storage_ide_hd_letter db "a"

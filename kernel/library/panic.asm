@@ -1,4 +1,6 @@
 LIBRARY_PANIC_BUFFER_SIZE equ 1024
+LIBRARY_PANIC_MESSAGE_SIZE equ 256
+LIBRARY_PANIC_STACK_DEPTH equ 8
 
  struc LIBRARY_PANIC_STRUCTURE
 .message resq 1
@@ -20,6 +22,7 @@ LIBRARY_PANIC_BUFFER_SIZE equ 1024
 .r15 resq 1
 .rip resq 1
 .rflags resq 1
+.stack resq LIBRARY_PANIC_STACK_DEPTH
 .SIZE:
  endstruc
 
@@ -54,6 +57,7 @@ library_panic_format:
  mov r13, rdi
  mov rdi, rsi
  mov r14, rsi
+ lea r12, [rsi + LIBRARY_PANIC_BUFFER_SIZE - 1] ; leave room for the terminator
 
  ; banner
  lea rsi, [rel library_panic_string_header]
@@ -67,7 +71,7 @@ library_panic_format:
  jnz .message_ready
  lea rsi, [rel library_panic_string_missing]
 .message_ready:
- call library_panic_format_append_string
+ call library_panic_format_append_message
  panic_format_separator library_panic_string_newline
 
  ; general purpose registers
@@ -111,6 +115,19 @@ library_panic_format:
  panic_format_register library_panic_string_rip, LIBRARY_PANIC_STRUCTURE.rip
  panic_format_separator library_panic_string_space
  panic_format_register library_panic_string_rflags, LIBRARY_PANIC_STRUCTURE.rflags
+ panic_format_separator library_panic_string_newline
+
+ ; stack snapshot
+ panic_format_separator library_panic_string_stack
+%assign panic_stack_index 0
+%rep LIBRARY_PANIC_STACK_DEPTH
+ %if panic_stack_index > 0
+  panic_format_separator library_panic_string_space
+ %endif
+ mov rax, qword [r13 + LIBRARY_PANIC_STRUCTURE.stack + panic_stack_index * STATIC_QWORD_SIZE_byte]
+ call library_panic_format_append_hex
+ %assign panic_stack_index panic_stack_index + 1
+%endrep
  panic_format_separator library_panic_string_footer
 
  ; finish the string
@@ -129,12 +146,33 @@ library_panic_format:
  ; return from the procedure
  ret
 
+library_panic_format_append_message:
+ ; copy at most LIBRARY_PANIC_MESSAGE_SIZE characters of the source string
+ mov ecx, LIBRARY_PANIC_MESSAGE_SIZE
+
+.loop:
+ lodsb
+ test al, al
+ jz .done
+ test ecx, ecx
+ jz .done
+ cmp rdi, r12
+ jae .done
+ stosb
+ dec ecx
+ jmp .loop
+
+.done:
+ ret
+
 library_panic_format_append_string:
  ; copy the source string to the output buffer
 .loop:
  lodsb
  test al, al
  jz .done
+ cmp rdi, r12
+ jae .done
  stosb
  jmp .loop
 
@@ -147,6 +185,8 @@ library_panic_format_append_hex:
  mov ecx, 16
 
 .loop:
+ cmp rdi, r12
+ jae .done
  rol rbx, 4
  mov al, bl
  and al, 0x0F
@@ -162,6 +202,7 @@ library_panic_format_append_hex:
  stosb
  loop .loop
 
+.done:
  ; return from the procedure
  ret
 
@@ -170,6 +211,7 @@ library_panic_string_message db "message: ", 0
 library_panic_string_missing db "(no message)", 0
 library_panic_string_space db " ", 0
 library_panic_string_newline db 10, 0
+library_panic_string_stack db "stack: ", 0
 library_panic_string_rax db "rax=", 0
 library_panic_string_rbx db "rbx=", 0
 library_panic_string_rcx db "rcx=", 0

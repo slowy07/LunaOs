@@ -35,11 +35,13 @@ kernel_init_idt:
  mov eax, 0x0D
  mov bx, KERNEL_IDT_TYPE_exception
  mov rdi, kernel_idt_exception_general_protection_fault
+ call kernel_idt_mount
 
  ; hook up the "Page Fault" handler
  mov eax, 0x0E
  mov bx, KERNEL_IDT_TYPE_exception
  mov rdi, kernel_idt_exception_page_fault
+ call kernel_idt_mount
 
  ; hook up the software interrupt handler
  mov eax, 0x40

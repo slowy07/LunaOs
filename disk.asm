@@ -1,6 +1,10 @@
 
  ; first part of the boot program
-%ifdef LUNA_TEST
+%ifdef LUNA_TEST_PANIC
+ incbin "build/test/panic/bootsector"
+ incbin "build/test/panic/luna_stage2"
+ incbin "build/test/panic/kernel"
+%elifdef LUNA_TEST
  incbin "build/test/bootsector"
 
  ; main boot program file

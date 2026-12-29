@@ -53,9 +53,10 @@ DEBUG DUMP (kernel/debug.asm)
     the lowest address.
 
   kernel_debug_dump
-    Exception dump helper. Preserves all registers, disables interrupts
-    and exceptions, prints the task name and PID, EFLAGS, RIP, and all
-    general registers to COM1, then restores the faulting state.
+    Standalone context dump helper. Preserves all registers, disables
+    interrupts and exceptions, prints the task name and PID, EFLAGS, RIP,
+    and all general registers to COM1, then restores the faulting state.
+    CPU exception handlers now report through kernel_panic instead.
 
   kernel_debug_serial_char
     Sends AL to COM1 after driver_serial_ready. Interrupts must be off.

@@ -94,53 +94,42 @@ kernel_idt_update:
 
  macro_debug "kernel_idt_update"
 
+%macro kernel_idt_exception 1
+ ; preserve the faulting general purpose registers
+ push r15
+ push r14
+ push r13
+ push r12
+ push r11
+ push r10
+ push r9
+ push r8
+ push rbp
+ push rdi
+ push rsi
+ push rdx
+ push rcx
+ push rbx
+ push rax
+
+ ; report the exception as a kernel panic
+ lea rsi, [rel %1]
+ jmp kernel_idt_exception_panic
+%endmacro
+
 ; default handler of a processor exception
 kernel_idt_exception_default:
- ; dump the faulting context on the COM1 port
- call kernel_debug_dump
-
- ; break into the Bochs debugger
- xchg bx,bx
-
- nop
-
- ; stop any further code execution for the current process
- jmp $
+ kernel_idt_exception kernel_panic_string_exception_default
 
  macro_debug "kernel_idt_exception_default"
 
 kernel_idt_exception_general_protection_fault:
- ; dump the faulting context on the COM1 port
- call kernel_debug_dump
-
- ; break into the Bochs debugger
- xchg bx,bx
-
- nop
- nop
-
- ; stop any further code execution for the current process
- jmp $
+ kernel_idt_exception kernel_panic_string_exception_general_protection_fault
 
  macro_debug "kernel_idt_exception_general_protection_fault"
 
 kernel_idt_exception_page_fault:
- ; dump the faulting context on the COM1 port
- call kernel_debug_dump
-
- ; preserve the original registers
- push rcx
- push rsi
-
- ; break into the Bochs debugger
- xchg bx,bx
-
- nop
- nop
- nop
-
- ; stop any further code execution for the current process
- jmp $
+ kernel_idt_exception kernel_panic_string_exception_page_fault
 
  macro_debug "kernel_idt_exception_page_fault"
 

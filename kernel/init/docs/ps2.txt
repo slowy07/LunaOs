@@ -32,8 +32,9 @@ kernel_init_ps2 does this in order:
      default), expect ACK 0xFA.
   6. Enable mouse packet streaming: command 0xD4, device command
      0xF4 (enable packets), expect ACK 0xFA.
-  7. On any failed ACK or self-test, jump to .error and loop forever
-     in jmp $. No recovery is attempted.
+  7. On any failed ACK or self-test, jump to .error, load
+     kernel_init_string_error_ps2 and call kernel_panic. No recovery is
+     attempted.
   8. After mouse setup, enable the first port with command 0xAE,
      drain stale controller output again, and call
      driver_ps2_keyboard_reset.

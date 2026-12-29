@@ -3,22 +3,32 @@ Files: kernel/panic.asm, kernel/library/panic.asm
 
 OVERVIEW
 kernel_panic reports an unrecoverable error on COM1, disables interrupts
-and parks the CPU in a halt loop. The report contains the panic message
-and a snapshot of the interrupted CPU state. It avoids the scheduler,
-VFS and mapped support library, so it works during early initialisation
-after COM1 is ready.
+and parks the CPU in a halt loop. The report contains the panic message,
+a register dump and a raw stack snapshot. It avoids the scheduler, VFS
+and mapped support library, so it works during early initialisation after
+COM1 is ready.
 
 ENTRY POINTS
   kernel_panic
     Input: RSI - pointer to a null-terminated error message.
-    Captures the GPRs, RFLAGS, entry RSP and the return address as RIP,
-    formats the report and writes it on COM1.
+    Captures the GPRs, RFLAGS, entry RSP, the return address as RIP and
+    eight qwords from the call-site stack, formats the report and writes
+    it on COM1.
 
   kernel_panic_memory
     Loads kernel_init_string_error_memory_low into RSI and enters
     kernel_panic. Init code calls it through the
     macro_panic_memory_if_carry macro in kernel/macro/debug.asm so the
     panic call site has a valid return address.
+
+  kernel_idt_exception_panic
+    Implicit panic entry used by the default exception handler and by
+    the general protection fault and page fault handlers in
+    kernel/idt.asm. The handlers preserve the faulting GPRs, pass the
+    exception message in RSI and enter this routine. It locates the
+    CPU-pushed exception frame (skipping an optional error code),
+    captures the faulting RIP, RFLAGS, RSP and stack words, then shares
+    the output path with kernel_panic.
 
 REPORT FORMAT
   *** KERNEL PANIC ***
@@ -28,11 +38,14 @@ REPORT FORMAT
   r8 =... r9 =... r10=... r11=...
   r12=... r13=... r14=... r15=...
   rip=... rflags=...
+  stack: <eight stack words>
   system halted
 
-  A null message pointer prints "(no message)". GPR values and RIP are
-  uppercase 16-digit hexadecimal values. rsp is the stack pointer at
-  entry to kernel_panic.
+  A null message pointer prints "(no message)". GPR values, RIP, RSP
+  and stack words are uppercase 16-digit hexadecimal values. Messages
+  are truncated to LIBRARY_PANIC_MESSAGE_SIZE (256) characters. rsp is
+  the stack pointer at entry to kernel_panic or the faulting context RSP
+  for an exception.
 
 PANIC STATE (LIBRARY_PANIC_STRUCTURE)
   .message  8 bytes  pointer to the error message
@@ -45,9 +58,10 @@ PANIC STATE (LIBRARY_PANIC_STRUCTURE)
   .rbp      8 bytes
   .rsp      8 bytes
   .r8 to .r15  8 bytes each
-  .rip      8 bytes  caller return address
+  .rip      8 bytes  caller return address or faulting RIP
   .rflags   8 bytes
-  Total size is 152 bytes.
+  .stack    64 bytes eight captured stack words
+  Total size is 216 bytes.
 
 PANIC FORMATTER (library_panic_format)
   Shared by kernel/panic.asm and kernel/library.asm; the library table
@@ -57,10 +71,18 @@ PANIC FORMATTER (library_panic_format)
     Output: RAX - number of characters written, excluding the null
             terminator. The buffer is null-terminated.
   The destination must hold at least LIBRARY_PANIC_BUFFER_SIZE (1024)
-  bytes. The formatter is also used by native tests with their own
-  panic state and output buffer.
+  bytes. All writes are bounded and the message is limited to
+  LIBRARY_PANIC_MESSAGE_SIZE (256) characters so the register, stack and
+  footer sections always fit. The formatter is also used by native tests
+  with their own panic state and output buffer.
 
-RELATED EXCEPTION DUMP
-  kernel_debug_dump in kernel/debug.asm still handles CPU exceptions. It
-  reports the task name and PID, exception-frame RIP and registers on
-  COM1, then the exception handlers halt the CPU.
+EXCEPTION HANDLERS
+  kernel/init/idt.asm installs the default handler for vectors 0-31 and
+  mounts the general protection fault (0x0D) and page fault (0x0E)
+  handlers. All three report through kernel_idt_exception_panic and
+  halt.
+
+RELATED DEBUG DUMP
+  kernel_debug_dump in kernel/debug.asm remains a standalone serial
+  context dump helper with task name and PID; it is no longer called by
+  the IDT exception handlers.

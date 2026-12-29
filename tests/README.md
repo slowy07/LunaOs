@@ -18,6 +18,13 @@ Each boot uses a temporary copy of `build/test/luna_disk_test.raw`. A variant
 passes only when all 21 named cases report pass and no failure or panic
 output appears.
 
+The test build also produces `build/test/panic/luna_disk_test.raw` from a
+kernel built with `-dLUNA_TEST_PANIC`. Its test service reads an unmapped
+address to raise a real page fault. The harness runs one boot and requires
+exactly one structured panic report containing the page-fault message, all
+GPR rows, RIP/RFLAGS, an eight-word stack snapshot, and `system halted`,
+with no selftest output.
+
 Requirements: `nasm`, `make`, `python3`, and `qemu-system-x86_64`.
 
 ## Native core library tests
@@ -32,7 +39,7 @@ ctest --test-dir ../LunaOs-KUnit/build --output-on-failure
 
 `ctest` runs two suites:
 
-- `core_library`: native tests for page helpers, bit search, string operations, number formatting and parsing, value-to-size conversion, xorshift32, color blending and inversion, Bresenham lines, terminal rendering and cursor behavior, Bosu window and element rendering, and kernel panic diagnostic formatting.
-- `lunaos_qemu_selftests`: runs `make test` in `LunaOs` for the QEMU kernel selftests above.
+- `core_library`: native tests for page helpers, bit search, string operations, number formatting and parsing, value-to-size conversion, xorshift32, color blending and inversion, Bresenham lines, terminal rendering and cursor behavior, Bosu window and element rendering, and kernel panic diagnostic formatting (message fallback and truncation, registers, and stack snapshot).
+- `lunaos_qemu_selftests`: runs `make test` in `LunaOs` for the QEMU kernel selftests and deliberate page-fault panic boot above.
 
 Requirements for the native suite: `cmake`, a C++20 compiler, and `nasm`.

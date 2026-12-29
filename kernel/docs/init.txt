@@ -101,5 +101,6 @@ ERROR HANDLING
 Init modules call kernel_panic or kernel_panic_memory on fatal errors
 (memory failures use the macro_panic_memory_if_carry macro). DMA init
 calls kernel_panic if driver_dma_selftest fails. SB16 init calls
-kernel_panic if an attached card fails its DMA playback selftest. A few
-checks, like the PS/2 reset ACK, stop at jmp $ directly.
+kernel_panic if an attached card fails its DMA playback selftest. PS/2
+init calls kernel_panic with kernel_init_string_error_ps2 if a reset ACK
+or self-test fails.

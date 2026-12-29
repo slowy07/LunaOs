@@ -100,8 +100,31 @@ build/test/bootsector: luna/bootsector.asm build/test/luna_stage2 | build/test
 build/test/luna_disk_test.raw: disk.asm build/test/bootsector build/test/luna_stage2 build/test/kernel | build/test
 	nasm -f bin $< -o $@ -dLUNA_TEST
 
-test: build/test/luna_disk_test.raw
-	python3 tests/qemu_smoke.py --disk $<
+# Deliberate page-fault image: exercises the implicit exception panic path.
+build/test/panic:
+	mkdir -p build/test/panic
+
+build/test/panic/kernel: kernel.asm $(KERNEL_VFS_DEPS) $(ALL_ASM) | build/test/panic
+	nasm -f bin $< -o $@ -dLUNA_TEST -dLUNA_TEST_PANIC
+
+PANIC_KERNEL_SIZE = $(shell wc -c < build/test/panic/kernel)
+
+build/test/panic/luna_stage2: luna/luna.asm build/test/panic/kernel Makefile | build/test/panic
+	nasm -f bin $< -o $@ -dLUNA_TEST \
+	  -dKERNEL_FILE_SIZE_bytes=$(PANIC_KERNEL_SIZE) \
+	  -dSELECTED_VIDEO_WIDTH_pixel=$(WIDTH) \
+	  -dSELECTED_VIDEO_HEIGHT_pixel=$(HEIGHT)
+
+PANIC_STAGE2_SIZE = $(shell wc -c < build/test/panic/luna_stage2)
+
+build/test/panic/bootsector: luna/bootsector.asm build/test/panic/luna_stage2 | build/test/panic
+	nasm -f bin $< -o $@ -dZERO_FILE_SIZE_bytes=$(PANIC_STAGE2_SIZE)
+
+build/test/panic/luna_disk_test.raw: disk.asm build/test/panic/bootsector build/test/panic/luna_stage2 build/test/panic/kernel | build/test/panic
+	nasm -f bin $< -o $@ -dLUNA_TEST -dLUNA_TEST_PANIC
+
+test: build/test/luna_disk_test.raw build/test/panic/luna_disk_test.raw
+	python3 tests/qemu_smoke.py --disk build/test/luna_disk_test.raw --panic-disk build/test/panic/luna_disk_test.raw
 
 clean:
 	rm -rf build

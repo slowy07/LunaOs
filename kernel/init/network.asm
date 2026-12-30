@@ -33,3 +33,32 @@ kernel_init_network:
  mov qword [rel service_network_stack_address], rdi
 
 .end:
+ ; verify that NIC presence and the network tables match
+ mov rax, qword [rel service_network_stack_address]
+ mov rdx, qword [rel service_network_port_table]
+
+ test rax, rax
+ jz .check_absent
+ test rdx, rdx
+ jz .check_fail
+ test rax, STATIC_PAGE_SIZE_byte - 1
+ jnz .check_fail
+ test rdx, STATIC_PAGE_SIZE_byte - 1
+ jnz .check_fail
+ jmp .check_pass
+
+.check_absent:
+ test rdx, rdx
+ jnz .check_fail
+
+.check_pass:
+ lea rsi, [rel kernel_init_check_name_network]
+ call kernel_init_check_pass
+ jmp .check_done
+
+.check_fail:
+ lea rsi, [rel kernel_init_check_name_network]
+ lea rdx, [rel kernel_init_check_reason_network]
+ call kernel_init_check_fail_nonfatal
+
+.check_done:

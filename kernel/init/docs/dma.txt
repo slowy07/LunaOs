@@ -12,8 +12,11 @@ kernel_init_dma:
      mode unmasked.
   2. call driver_dma_selftest to check invalid channel rejection,
      double acquire, buffer validation, and register readback.
-  3. if CF is clear, return. Otherwise load kernel_init_string_error_dma
-     into RSI and call kernel_panic.
+  3. if CF is clear, print "dma .... [pass]" through
+     kernel_init_check_pass and return. Otherwise load
+     kernel_init_string_error_dma into RDX, call
+     kernel_init_check_fail_fatal with the dma check name, print
+     "dma .... [fail]", and route the reason into kernel_panic.
 
 See kernel/driver/docs/dma.txt for controller details, transfer limits,
 and the driver API.

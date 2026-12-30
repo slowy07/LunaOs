@@ -62,3 +62,6 @@ kernel_init_page:
 
  ; we set the stack top pointer to the end of the new kernel stack
  mov rsp, KERNEL_STACK_pointer
+
+ lea rsi, [rel kernel_init_check_name_page]
+ call kernel_init_check_pass

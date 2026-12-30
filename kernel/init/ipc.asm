@@ -13,3 +13,6 @@ kernel_init_ipc:
 
  ; link the end of the area to the start
  mov qword [rdi + STATIC_STRUCTURE_BLOCK.link], rdi
+
+ lea rsi, [rel kernel_init_check_name_ipc]
+ call kernel_init_check_pass

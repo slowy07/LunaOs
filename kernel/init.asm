@@ -13,6 +13,9 @@
  ; procedure initialising the APIC controller
  %include "kernel/init/apic.asm"
 
+ ; boot-time self-check helpers and result strings
+ %include "kernel/init/check.asm"
+
 kernel_init:
 %ifdef LUNA_TEST
  mov qword [rel test_boot_mode_mask], r8
@@ -29,6 +32,10 @@ kernel_init:
 
  ; creation of the binary memory map and marking the kernel in it
  %include "kernel/init/memory.asm"
+
+ ; report the early core initialisation result
+ lea rsi, [rel kernel_init_check_name_core]
+ call kernel_init_check_pass
 
  ; initialise the ISA DMA controllers
  %include "kernel/init/dma.asm"
@@ -81,14 +88,6 @@ kernel_init:
  ; configure the internal interrupt of the local APIC controller (task switching in the queue)
  call kernel_init_apic
 
- ; set the default time between the interrupt calls (units)
- mov dword [rsi + KERNEL_APIC_TICR_register], DRIVER_RTC_Hz
-
- ; inform the APIC that the current local hardware interrupt has been handled
- mov dword [rsi + KERNEL_APIC_EOI_register], STATIC_EMPTY
-
- ; the task queue procedure will be called shortly!
-
  ; SMP - start the remaining logical processors
  %include "kernel/init/smp.asm"
 
@@ -100,6 +99,9 @@ kernel_init:
  ; have all logical processors been initialised?
  cmp ax, word [rel kernel_apic_count]
  jne .wait ; no, wait
+
+ lea rsi, [rel kernel_init_check_name_smp]
+ call kernel_init_check_pass
 
  ; release the temporary stacks of the logical processors
  mov rsi, kernel_init_ap_stack_table
@@ -120,6 +122,11 @@ kernel_init:
 
  ; signal the end of the initialisation
  mov byte [rel kernel_init_semaphore], STATIC_FALSE
+
+ ; start the task timer only after every boot check has been reported
+ mov rsi, qword [rel kernel_apic_base_address]
+ mov dword [rsi + KERNEL_APIC_TICR_register], DRIVER_RTC_Hz
+ mov dword [rsi + KERNEL_APIC_EOI_register], STATIC_EMPTY
 
 ; bring the code position to a full page
  align STATIC_PAGE_SIZE_byte, db STATIC_NOTHING

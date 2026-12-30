@@ -452,7 +452,7 @@ driver_sb16_selftest:
 
  mov qword [rel driver_sb16_selftest_result], STATIC_MAX_unsigned
 
- ; allocate one page for the square-wave test signal
+ ; allocate one page for the silent test signal
  push rbp
  xor ebp, ebp
  call kernel_memory_alloc_page
@@ -461,23 +461,12 @@ driver_sb16_selftest:
 
  mov r12, rdi
 
- ; fill one page with an approximately 440 Hz square wave at 8 kHz
+ ; fill one page with unsigned 8-bit silence (midpoint 0x80)
+ cld
  mov rdi, r12
  mov ecx, STATIC_PAGE_SIZE_byte
- mov bl, 0x09
- mov al, 0xC0
-
-.fill:
- mov byte [rdi], al
- inc rdi
- dec bl
- jnz .next
- mov bl, 0x09
- xor al, 0x80
-
-.next:
- dec rcx
- jnz .fill
+ mov al, 0x80
+ rep stosb
 
  ; play the page through DMA channel 1 with a single-cycle transfer
  mov rsi, r12

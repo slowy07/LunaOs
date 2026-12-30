@@ -1,12 +1,15 @@
 # QEMU selftests
 
-`make test` builds a test-only kernel with `-dLUNA_TEST` into `build/test/`
-and boots it under QEMU. Normal `make` artifacts under `build/` are not
+`make test` builds test-only images with `-dLUNA_TEST` into `build/test/`
+and boots them under QEMU. Normal `make` artifacts under `build/` are not
 touched or overwritten.
 
-The test kernel runs `kernel/test.asm` as the first service and emits
-`LUNA_TEST_BEGIN`, one `LUNA_TEST_PASS <case>` or `LUNA_TEST_FAIL <case>`
-line per case, and `LUNA_TEST_DONE passed=<n> failed=<n>` on COM1.
+Every boot reports 18 Linux-style boot checks on COM1, for example
+`core fundamental .... [pass]` and `dma .... [pass]`. Normal boot prints
+only the pass lines. The test kernel then runs `kernel/test.asm` as the
+first service and emits `LUNA_TEST_BEGIN`, one `LUNA_TEST_PASS <case>` or
+`LUNA_TEST_FAIL <case>` line per case, and
+`LUNA_TEST_DONE passed=<n> failed=<n>` on COM1.
 
 `tests/qemu_smoke.py` runs the same image under three variants:
 
@@ -15,15 +18,25 @@ line per case, and `LUNA_TEST_DONE passed=<n> failed=<n>` on COM1.
 - `sb16_no_net_32m`: SB16 present, no NIC, 32 MiB RAM
 
 Each boot uses a temporary copy of `build/test/luna_disk_test.raw`. A variant
-passes only when all 21 named cases report pass and no failure or panic
-output appears.
+passes only when all 18 boot checks report `[pass]` in order, all 21 named
+cases report pass, and no failure or panic output appears. For variants with
+an SB16, QEMU captures card output to a WAV file and the harness requires the
+boot selftest samples to be silent.
 
-The test build also produces `build/test/panic/luna_disk_test.raw` from a
-kernel built with `-dLUNA_TEST_PANIC`. Its test service reads an unmapped
-address to raise a real page fault. The harness runs one boot and requires
-exactly one structured panic report containing the page-fault message, all
-GPR rows, RIP/RFLAGS, an eight-word stack snapshot, and `system halted`,
-with no selftest output.
+`make test` also builds and boots two more images:
+
+- `build/test/bootcheck/luna_disk_test.raw` is built with
+  `-dLUNA_TEST_BOOTCHECK_FAIL`. Its sb16 check is forced through the
+  nonfatal failure path, reporting `sb16 .... [fail]`, a verbose reason
+  line, and `press any to continue`. The harness waits at the prompt without
+  selftest output, sends `sendkey a` over the QEMU monitor, then requires
+  the other 17 checks to pass and all 21 selftest cases to complete.
+- `build/test/panic/luna_disk_test.raw` is built with
+  `-dLUNA_TEST_PANIC`. Its test service reads an unmapped address to raise a
+  real page fault. The harness requires all boot checks to pass, exactly one
+  structured panic report containing the page-fault message, all GPR rows,
+  RIP/RFLAGS, an eight-word stack snapshot, and `system halted`, with no
+  selftest output.
 
 Requirements: `nasm`, `make`, `python3`, and `qemu-system-x86_64`.
 
@@ -40,6 +53,6 @@ ctest --test-dir ../LunaOs-KUnit/build --output-on-failure
 `ctest` runs two suites:
 
 - `core_library`: native tests for page helpers, bit search, string operations, number formatting and parsing, value-to-size conversion, xorshift32, color blending and inversion, Bresenham lines, terminal rendering and cursor behavior, Bosu window and element rendering, and kernel panic diagnostic formatting (message fallback and truncation, registers, and stack snapshot).
-- `lunaos_qemu_selftests`: runs `make test` in `LunaOs` for the QEMU kernel selftests and deliberate page-fault panic boot above.
+- `lunaos_qemu_selftests`: runs `make test` in `LunaOs` for the QEMU boot checks, kernel selftests, forced nonfatal prompt boot, and deliberate page-fault panic boot above.
 
 Requirements for the native suite: `cmake`, a C++20 compiler, and `nasm`.

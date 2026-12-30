@@ -35,6 +35,33 @@ EXPECTED_CASES: tuple[str, ...] = (
     "pci_enumeration_state",
 )
 
+EXPECTED_BOOT_CHECKS: tuple[str, ...] = (
+    "core fundamental",
+    "dma",
+    "stream",
+    "acpi",
+    "page",
+    "library",
+    "gdt",
+    "idt",
+    "rtc",
+    "ps2",
+    "sb16",
+    "ipc",
+    "vfs",
+    "storage",
+    "network",
+    "task",
+    "services",
+    "smp",
+)
+
+BOOT_CHECK_PATTERN = re.compile(
+    r"^(?P<name>.+) \.\.\.\. \[(?P<status>pass|fail)\]$"
+)
+BOOT_PROMPT = "press any to continue"
+BOOT_FAIL_REASON = "  reason: simulated SB16 DMA selftest failure; audio disabled."
+
 PANIC_PATTERNS: tuple[str, ...] = (
     "Error:",
     "KERNEL PANIC",
@@ -70,11 +97,17 @@ VARIANTS: tuple[Variant, ...] = (
 )
 
 
-def build_command(variant: Variant, disk: Path, serial_log: Path) -> list[str]:
+def build_command(
+    variant: Variant,
+    disk: Path,
+    serial_log: Path,
+    monitor: bool = False,
+    audio_log: Path | None = None,
+) -> list[str]:
     cmd = [
         "qemu-system-x86_64",
         "-display", "none",
-        "-monitor", "none",
+        "-monitor", "stdio" if monitor else "none",
         "-no-reboot",
         "-m", str(variant.memory_mib),
         "-smp", "1",
@@ -83,7 +116,13 @@ def build_command(variant: Variant, disk: Path, serial_log: Path) -> list[str]:
         "-serial", f"file:{serial_log}",
     ]
     if variant.sb16:
-        cmd += ["-device", "sb16"]
+        if audio_log is not None:
+            cmd += [
+                "-audiodev", f"wav,id=aud0,path={audio_log}",
+                "-device", "sb16,audiodev=aud0",
+            ]
+        else:
+            cmd += ["-device", "sb16"]
     if variant.nic:
         cmd += ["-nic", "user,model=e1000"]
     else:
@@ -117,7 +156,42 @@ def parse_log(
     return begin, passed, failed, done
 
 
-def validate_variant(text: str) -> list[str]:
+def normalize_serial(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "")
+
+
+def parse_boot_checks(text: str) -> list[tuple[str, str]]:
+    checks: list[tuple[str, str]] = []
+    for line in normalize_serial(text).splitlines():
+        match = BOOT_CHECK_PATTERN.fullmatch(line)
+        if match:
+            checks.append((match.group("name"), match.group("status")))
+    return checks
+
+
+def validate_boot_checks(text: str, expected_fail: str | None = None) -> list[str]:
+    normalized = normalize_serial(text)
+    expected = [
+        (name, "fail" if name == expected_fail else "pass")
+        for name in EXPECTED_BOOT_CHECKS
+    ]
+    checks = parse_boot_checks(text)
+    errors = []
+    if checks != expected:
+        errors.append(f"unexpected boot checks: {checks}")
+    if expected_fail is None:
+        if BOOT_PROMPT in normalized:
+            errors.append("unexpected boot failure prompt")
+    else:
+        prompt_count = normalized.count(BOOT_PROMPT)
+        if prompt_count != 1:
+            errors.append(f"expected one boot failure prompt, got {prompt_count}")
+        if BOOT_FAIL_REASON not in normalized:
+            errors.append("missing verbose boot failure reason")
+    return errors
+
+
+def validate_selftests(text: str) -> list[str]:
     errors = []
     for pattern in PANIC_PATTERNS:
         if pattern in text:
@@ -141,19 +215,44 @@ def validate_variant(text: str) -> list[str]:
     return errors
 
 
-def normalize_serial(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "")
+def validate_variant(text: str) -> list[str]:
+    return validate_boot_checks(text) + validate_selftests(text)
+
+
+def validate_prompt(text: str, before_key: str) -> list[str]:
+    errors = validate_boot_checks(text, expected_fail="sb16") + validate_selftests(text)
+    normalized_before = normalize_serial(before_key)
+    if BOOT_PROMPT not in normalized_before:
+        errors.append("boot failure prompt did not appear before keypress")
+    if "LUNA_TEST_BEGIN" in normalized_before:
+        errors.append("boot continued before keypress")
+    return errors
 
 
 def validate_panic(text: str) -> list[str]:
     normalized = normalize_serial(text)
-    errors = []
+    errors = validate_boot_checks(text)
     matches = PANIC_REPORT_PATTERN.findall(normalized)
     if len(matches) != 1:
         errors.append(f"expected one structured panic report, got {len(matches)}")
     if "LUNA_TEST_DONE" in normalized:
         errors.append("selftests continued after the panic")
     return errors
+
+
+def validate_silence(audio_log: Path) -> list[str]:
+    if not audio_log.is_file():
+        return ["SB16 audio capture missing"]
+    data = audio_log.read_bytes()
+    if not data.startswith(b"RIFF") or data[8:12] != b"WAVE":
+        return ["SB16 audio capture is not a WAV file"]
+    data_offset = data.find(b"data")
+    if data_offset < 0 or data_offset + 8 >= len(data):
+        return ["SB16 audio capture has no PCM data"]
+    # QEMU is terminated while idle, so ignore the unfinalized header size.
+    if any(data[data_offset + 8:]):
+        return ["SB16 boot selftest produced nonzero audio samples"]
+    return []
 
 
 def tail(text: str, lines: int = 40) -> str:
@@ -165,23 +264,42 @@ def run_variant(
     source_disk: Path,
     timeout: float,
     expect_panic: bool = False,
+    expect_prompt: bool = False,
 ) -> tuple[float, list[str], str, str]:
     with tempfile.TemporaryDirectory(prefix="luna-test-") as tmp:
         tmpdir = Path(tmp)
         disk = tmpdir / f"{variant.name}.raw"
         serial_log = tmpdir / "serial.log"
         stderr_log = tmpdir / "qemu.stderr"
+        audio_log = tmpdir / "sb16.wav" if variant.sb16 else None
         shutil.copyfile(source_disk, disk)
 
-        cmd = build_command(variant, disk, serial_log)
+        cmd = build_command(
+            variant, disk, serial_log, monitor=expect_prompt, audio_log=audio_log
+        )
         start = time.monotonic()
+        prompt_seen = False
+        before_key = ""
         with stderr_log.open("wb") as stderr:
             proc = subprocess.Popen(
-                cmd, stdout=subprocess.DEVNULL, stderr=stderr
+                cmd,
+                stdin=subprocess.PIPE if expect_prompt else subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
             )
             try:
                 while True:
                     text = serial_log.read_text(errors="replace") if serial_log.exists() else ""
+                    if (
+                        expect_prompt
+                        and not prompt_seen
+                        and BOOT_PROMPT in normalize_serial(text)
+                    ):
+                        prompt_seen = True
+                        before_key = text
+                        assert proc.stdin is not None
+                        proc.stdin.write(b"sendkey a\n")
+                        proc.stdin.flush()
                     if expect_panic:
                         if "system halted\n" in normalize_serial(text):
                             break
@@ -204,8 +322,9 @@ def run_variant(
         elapsed = time.monotonic() - start
         text = serial_log.read_text(errors="replace") if serial_log.exists() else ""
         qemu_stderr = stderr_log.read_text(errors="replace")
+        audio_errors = validate_silence(audio_log) if audio_log else []
         if expect_panic:
-            errors = validate_panic(text)
+            errors = validate_panic(text) + audio_errors
             if "system halted\n" not in normalize_serial(text):
                 if elapsed >= timeout:
                     errors.append(f"timed out after {elapsed:.1f}s waiting for panic report")
@@ -215,7 +334,13 @@ def run_variant(
                     errors.append("serial log ended without system halted")
             return elapsed, errors, text, qemu_stderr
 
-        errors = validate_variant(text)
+        if expect_prompt:
+            errors = validate_prompt(text, before_key)
+            if not prompt_seen:
+                errors.append("boot failure prompt did not appear")
+        else:
+            errors = validate_variant(text)
+        errors += audio_errors
         if "LUNA_TEST_DONE " not in text:
             if elapsed >= timeout:
                 errors.append(f"timed out after {elapsed:.1f}s waiting for markers")
@@ -235,6 +360,12 @@ def main() -> int:
         help="test kernel disk image to copy for each boot",
     )
     parser.add_argument(
+        "--bootcheck-disk",
+        type=Path,
+        default=Path("build/test/bootcheck/luna_disk_test.raw"),
+        help="forced nonfatal boot-check failure test disk image",
+    )
+    parser.add_argument(
         "--panic-disk",
         type=Path,
         default=Path("build/test/panic/luna_disk_test.raw"),
@@ -247,6 +378,9 @@ def main() -> int:
 
     if not args.disk.is_file():
         print(f"error: test disk not found: {args.disk}", file=sys.stderr)
+        return 2
+    if not args.bootcheck_disk.is_file():
+        print(f"error: bootcheck test disk not found: {args.bootcheck_disk}", file=sys.stderr)
         return 2
     if not args.panic_disk.is_file():
         print(f"error: panic test disk not found: {args.panic_disk}", file=sys.stderr)
@@ -274,6 +408,31 @@ def main() -> int:
                 f"[PASS] {variant.name} ({elapsed:.1f}s): "
                 f"{len(EXPECTED_CASES)} cases, 0 failed"
             )
+
+    prompt_variant = Variant("bootcheck_fail_16m", 16, True, True)
+    elapsed, errors, text, qemu_stderr = run_variant(
+        prompt_variant,
+        args.bootcheck_disk,
+        args.timeout,
+        expect_prompt=True,
+    )
+    if errors:
+        all_ok = False
+        print(
+            f"[FAIL] {prompt_variant.name} ({elapsed:.1f}s): "
+            + "; ".join(errors)
+        )
+        if text:
+            print("serial tail:")
+            print(tail(text))
+        if qemu_stderr.strip():
+            print("qemu stderr tail:")
+            print(tail(qemu_stderr))
+    else:
+        print(
+            f"[PASS] {prompt_variant.name} ({elapsed:.1f}s): "
+            "nonfatal failure prompt continued"
+        )
 
     panic_variant = Variant("panic_page_fault_16m", 16, False, False)
     elapsed, errors, text, qemu_stderr = run_variant(

@@ -96,3 +96,5 @@ kernel_init_vfs:
  jmp .file
 
 .end:
+ lea rsi, [rel kernel_init_check_name_vfs]
+ call kernel_init_check_pass

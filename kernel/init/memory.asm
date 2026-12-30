@@ -21,8 +21,9 @@ kernel_init_memory:
  jne kernel_init_memory ; no
 
  ; error message
- mov rsi, kernel_init_string_error_memory
- call kernel_panic
+ lea rsi, [rel kernel_init_check_name_core]
+ lea rdx, [rel kernel_init_string_error_memory]
+ call kernel_init_check_fail_fatal
 
 .found:
  ; fetch the area size and turn it into a number of pages

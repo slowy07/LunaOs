@@ -42,12 +42,15 @@ kernel_init includes these steps in order:
  18. task     - task queue, active task list, kernel task, APIC timer vector
  19. services - start gc, wm, gui, tx, network, http as kernel tasks
 
-After those steps init calls kernel_init_apic, sets TICR to
-DRIVER_RTC_Hz (1024 Hz), sends an APIC EOI, and includes
-kernel/init/smp.asm to send the SMP INIT/STARTUP IPIs. Then
-kernel/init.asm waits until kernel_init_ap_count + 1 equals
-kernel_apic_count and sets kernel_init_semaphore to STATIC_FALSE.
-kernel_init_smp_semaphore stays STATIC_TRUE.
+Init reports 18 boot checks on COM1 (see kernel/init/check.asm and
+kernel/docs/init.txt). After the services step init calls
+kernel_init_apic and includes kernel/init/smp.asm to send the SMP
+INIT/STARTUP IPIs. Then kernel/init.asm waits until
+kernel_init_ap_count + 1 equals kernel_apic_count, reports the smp
+boot check, releases the temporary AP stacks, and sets
+kernel_init_semaphore to STATIC_FALSE. kernel_init_smp_semaphore stays
+STATIC_TRUE. Finally init writes DRIVER_RTC_Hz (1024 Hz) to TICR and
+an APIC EOI to start the task timer.
 
 AFTER INIT
 The .clean label sits on a page boundary. init frees every page from

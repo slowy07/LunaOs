@@ -32,9 +32,10 @@ kernel_init_ps2 does this in order:
      default), expect ACK 0xFA.
   6. Enable mouse packet streaming: command 0xD4, device command
      0xF4 (enable packets), expect ACK 0xFA.
-  7. On any failed ACK or self-test, jump to .error, load
-     kernel_init_string_error_ps2 and call kernel_panic. No recovery is
-     attempted.
+  7. On any failed ACK or self-test, jump to .error and call
+     kernel_init_check_fail_fatal with the ps2 check name and
+     kernel_init_string_error_ps2. It prints "ps2 .... [fail]" and
+     routes the reason into kernel_panic. No recovery is attempted.
   8. After mouse setup, enable the first port with command 0xAE,
      drain stale controller output again, and call
      driver_ps2_keyboard_reset.
@@ -48,6 +49,8 @@ kernel_init_ps2 does this in order:
        handler = driver_ps2_keyboard
        kernel_idt_mount
        kernel_io_apic_connect with the keyboard IO-APIC register
+ 11. After both IRQ connections, report "ps2 .... [pass]" through
+       kernel_init_check_pass.
 
 DRIVERS
 The handlers live in kernel/driver/ps2.asm.

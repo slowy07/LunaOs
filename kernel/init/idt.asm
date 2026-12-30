@@ -57,3 +57,6 @@ kernel_init_idt:
 
  ; load the Interrupt Descriptor Table
  lidt [rel kernel_idt_header]
+
+ lea rsi, [rel kernel_init_check_name_idt]
+ call kernel_init_check_pass

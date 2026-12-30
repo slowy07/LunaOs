@@ -117,3 +117,6 @@ kernel_init_gdt:
  mov ds, ax ; data
  mov es, ax ; extra
  mov ss, ax ; stack
+
+ lea rsi, [rel kernel_init_check_name_gdt]
+ call kernel_init_check_pass

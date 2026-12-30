@@ -29,6 +29,41 @@ kernel/init/data.asm is included before kernel_init. It holds:
 kernel/init/apic.asm is included here too. Its kernel_init_apic
 procedure switches the Local APIC to flat mode and enables the timer.
 
+kernel/init/check.asm is included just before kernel_init. It defines
+the boot-check helpers kernel_init_check_pass,
+kernel_init_check_fail_fatal, and kernel_init_check_fail_nonfatal, along
+with the check names and failure reason strings.
+
+BOOT CHECKS
+Each module reports one Linux-style result on COM1:
+  <name> .... [pass]
+  <name> .... [fail]
+
+kernel_init_check_pass prints the pass line and returns. Normal boot
+prints only the 18 pass lines.
+
+kernel_init_check_fail_fatal prints the fail line, then passes the
+failure reason to kernel_panic, which prints the structured report and
+halts. Used for core fundamental, dma, acpi, and ps2 failures.
+
+kernel_init_check_fail_nonfatal prints the fail line, a
+"  reason: <detail>" line, and "press any to continue", then waits for
+a PS/2 keyboard press event (driver_ps2_keyboard_read) before returning
+and continuing boot. Used for sb16, storage, and network. A
+LUNA_TEST_BOOTCHECK_FAIL build forces the sb16 check through this path
+after its selftest succeeds.
+
+The 18 checks appear in boot order:
+  core fundamental, dma, stream, acpi, page, library, gdt, idt, rtc,
+  ps2, sb16, ipc, vfs, storage, network, task, services, smp.
+
+"core fundamental" is reported after the memory map is built and the
+kernel is marked; a damaged map reports the same check as fatal. The
+storage check fails when no IDE drives were found. The network check
+fails when NIC presence and the network port/stack tables do not match.
+The sb16 check passes when no card answers; an attached card that fails
+its DMA selftest has driver_sb16_present cleared and reports fail.
+
 BSP INIT ORDER
 kernel_init runs these steps in order:
   1. serial   - initialize COM1 for stdlog
@@ -53,14 +88,14 @@ kernel_init runs these steps in order:
                the APIC timer vector
  19. services - start gc, wm, gui, tx, network, and http as kernel tasks
 
-The storage and network steps are optional. If no matching PCI device
-is found, they just return. DMA init fails boot if its selftest does
-not pass. The SB16 step is optional when no card answers the DSP reset,
-but an attached card that fails its DMA playback selftest fails boot.
+The storage, network, and SB16 steps are optional. If no matching PCI
+or ISA device is found, they still report a passing boot check. DMA
+init and core setup failures are fatal. A missing IDE drive, a network
+table mismatch, or a SB16 DMA selftest failure reports a nonfatal failed
+check, prints the reason, and waits for a keypress before continuing.
 
 AFTER THE SERVICES
-kernel_init calls kernel_init_apic, writes DRIVER_RTC_Hz to TICR, and
-writes an EOI to the Local APIC. Then kernel/init/smp.asm runs:
+kernel_init calls kernel_init_apic, then kernel/init/smp.asm runs:
   - skip everything when cmp word [rel kernel_apic_count], STATIC_TRUE
     followed by jbe .finish is true (count <= 0)
   - map 0x7000 and copy kernel_init_boot_file there
@@ -73,10 +108,15 @@ smp.asm then returns to kernel/init.asm.
 
 Back in kernel/init.asm, .wait loops until kernel_init_ap_count + 1
 equals kernel_apic_count. When all APs have checked in, kernel_init
-sets kernel_init_semaphore to STATIC_FALSE. The SMP semaphore stays
-STATIC_TRUE. The .clean label is page aligned. Init releases the pages
-from KERNEL_BASE_address to .clean, then execution continues at kernel
-in kernel.asm.
+prints the smp pass check, releases the temporary AP stacks, and sets
+kernel_init_semaphore to STATIC_FALSE. The SMP semaphore stays
+STATIC_TRUE. Only after every boot check has been reported does init
+write DRIVER_RTC_Hz to TICR and an EOI to the Local APIC to start the
+task timer.
+
+The .clean label is page aligned. Init releases the pages from
+KERNEL_BASE_address to .clean, then execution continues at kernel in
+kernel.asm.
 
 AP BOOT PATH
 kernel/init/boot.asm is copied to 0x7000 as 16-bit code:
@@ -98,9 +138,14 @@ jump and runs kernel/init/ap.asm:
   - jump to kernel_task.ap_entry
 
 ERROR HANDLING
-Init modules call kernel_panic or kernel_panic_memory on fatal errors
-(memory failures use the macro_panic_memory_if_carry macro). DMA init
-calls kernel_panic if driver_dma_selftest fails. SB16 init calls
-kernel_panic if an attached card fails its DMA playback selftest. PS/2
-init calls kernel_panic with kernel_init_string_error_ps2 if a reset ACK
-or self-test fails.
+Fatal init errors route through kernel_init_check_fail_fatal, which
+prints the failed check line and calls kernel_panic with the reason.
+Memory-map damage, DMA selftest failure, ACPI header/table discovery
+failure, and PS/2 reset/ACK/self-test failure are fatal. Memory
+allocation failures use macro_panic_memory_if_carry and
+kernel_panic_memory.
+
+Optional subsystems (sb16, storage, network) use
+kernel_init_check_fail_nonfatal: they print verbose failure details,
+wait for a key at "press any to continue", then allow boot to finish
+with the subsystem disabled.

@@ -22,7 +22,7 @@ STRINGS
     KERNEL_name from kernel/config.asm, currently "LunaOs". Used as the
     kernel task name.
 
-  Error messages for kernel_panic:
+  Error messages for fatal boot checks and kernel_panic:
     kernel_init_string_error_memory       "Error: Memory map damaged."
     kernel_init_string_error_memory_low   "Error: Not enough memory."
     kernel_init_string_error_acpi_header  "Error: RSDP/XSDP not found."
@@ -30,8 +30,11 @@ STRINGS
     kernel_init_string_error_apic         "Error: APIC not found."
     kernel_init_string_error_ioapic       "Error: I/O APIC not found."
     kernel_init_string_error_dma          "Error: ISA DMA selftest failed."
-    kernel_init_string_error_sb16         "Error: SB16 DMA selftest failed."
     kernel_init_string_error_ps2          "Error: PS/2 controller initialisation failed."
+
+  Boot-check names, pass/fail/prompt strings, and nonfatal failure
+  reasons live in kernel/init/check.asm, not here. The old SB16 panic
+  string was removed because SB16 failure is now nonfatal.
 
   Storage path template:
     kernel_init_string_storage_ide_hd_path   "/dev/hd"

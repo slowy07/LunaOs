@@ -41,3 +41,6 @@ kernel_init_rtc:
 
  ; enable interrupt handling
  sti
+
+ lea rsi, [rel kernel_init_check_name_rtc]
+ call kernel_init_check_pass

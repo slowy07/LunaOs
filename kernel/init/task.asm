@@ -73,3 +73,6 @@ kernel_init_task:
  mov bx, KERNEL_IDT_TYPE_irq
  mov rdi, kernel_task
  call kernel_idt_mount
+
+ lea rsi, [rel kernel_init_check_name_task]
+ call kernel_init_check_pass

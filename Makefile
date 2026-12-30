@@ -123,8 +123,31 @@ build/test/panic/bootsector: luna/bootsector.asm build/test/panic/luna_stage2 | 
 build/test/panic/luna_disk_test.raw: disk.asm build/test/panic/bootsector build/test/panic/luna_stage2 build/test/panic/kernel | build/test/panic
 	nasm -f bin $< -o $@ -dLUNA_TEST -dLUNA_TEST_PANIC
 
-test: build/test/luna_disk_test.raw build/test/panic/luna_disk_test.raw
-	python3 tests/qemu_smoke.py --disk build/test/luna_disk_test.raw --panic-disk build/test/panic/luna_disk_test.raw
+# Forced nonfatal boot-check failure: exercises the verbose prompt path.
+build/test/bootcheck:
+	mkdir -p build/test/bootcheck
+
+build/test/bootcheck/kernel: kernel.asm $(KERNEL_VFS_DEPS) $(ALL_ASM) | build/test/bootcheck
+	nasm -f bin $< -o $@ -dLUNA_TEST -dLUNA_TEST_BOOTCHECK_FAIL
+
+BOOTCHECK_KERNEL_SIZE = $(shell wc -c < build/test/bootcheck/kernel)
+
+build/test/bootcheck/luna_stage2: luna/luna.asm build/test/bootcheck/kernel Makefile | build/test/bootcheck
+	nasm -f bin $< -o $@ -dLUNA_TEST \
+	  -dKERNEL_FILE_SIZE_bytes=$(BOOTCHECK_KERNEL_SIZE) \
+	  -dSELECTED_VIDEO_WIDTH_pixel=$(WIDTH) \
+	  -dSELECTED_VIDEO_HEIGHT_pixel=$(HEIGHT)
+
+BOOTCHECK_STAGE2_SIZE = $(shell wc -c < build/test/bootcheck/luna_stage2)
+
+build/test/bootcheck/bootsector: luna/bootsector.asm build/test/bootcheck/luna_stage2 | build/test/bootcheck
+	nasm -f bin $< -o $@ -dZERO_FILE_SIZE_bytes=$(BOOTCHECK_STAGE2_SIZE)
+
+build/test/bootcheck/luna_disk_test.raw: disk.asm build/test/bootcheck/bootsector build/test/bootcheck/luna_stage2 build/test/bootcheck/kernel | build/test/bootcheck
+	nasm -f bin $< -o $@ -dLUNA_TEST -dLUNA_TEST_BOOTCHECK_FAIL
+
+test: build/test/luna_disk_test.raw build/test/panic/luna_disk_test.raw build/test/bootcheck/luna_disk_test.raw
+	python3 tests/qemu_smoke.py --disk build/test/luna_disk_test.raw --bootcheck-disk build/test/bootcheck/luna_disk_test.raw --panic-disk build/test/panic/luna_disk_test.raw
 
 clean:
 	rm -rf build

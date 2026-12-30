@@ -101,3 +101,6 @@ kernel_init_services:
  add rsi, rcx
  cmp qword [rsi], STATIC_EMPTY
  jne .loop ; nie
+
+ lea rsi, [rel kernel_init_check_name_services]
+ call kernel_init_check_pass

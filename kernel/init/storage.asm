@@ -62,3 +62,16 @@ kernel_init_storage:
  jnz .ide_loop ; no
 
 .ide_end:
+ cmp byte [rel driver_ide_devices_count], STATIC_EMPTY
+ je .fail
+
+ lea rsi, [rel kernel_init_check_name_storage]
+ call kernel_init_check_pass
+ jmp .done
+
+.fail:
+ lea rsi, [rel kernel_init_check_name_storage]
+ lea rdx, [rel kernel_init_check_reason_storage]
+ call kernel_init_check_fail_nonfatal
+
+.done:

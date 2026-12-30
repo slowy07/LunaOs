@@ -8,7 +8,10 @@ kernel_init_dma:
  jnc .done ; ok
 
  ; abort when the selftest fails
- mov rsi, kernel_init_string_error_dma
- call kernel_panic
+ lea rsi, [rel kernel_init_check_name_dma]
+ lea rdx, [rel kernel_init_string_error_dma]
+ call kernel_init_check_fail_fatal
 
 .done:
+ lea rsi, [rel kernel_init_check_name_dma]
+ call kernel_init_check_pass

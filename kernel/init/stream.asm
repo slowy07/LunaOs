@@ -16,3 +16,6 @@ kernel_init_stream:
 
  ; save the pointer to the default output pipe
  mov qword [rel kernel_stream_out_default], rsi
+
+ lea rsi, [rel kernel_init_check_name_stream]
+ call kernel_init_check_pass

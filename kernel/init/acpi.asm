@@ -124,8 +124,10 @@ kernel_init_acpi:
  mov rsi, kernel_init_string_error_acpi_header
 
 .error:
- ; display the message
- call kernel_panic
+ ; report the failed ACPI check and halt
+ mov rdx, rsi
+ lea rsi, [rel kernel_init_check_name_acpi]
+ call kernel_init_check_fail_fatal
 
 .rsdp_found:
  ; save the pointer to the RSDP or XSDP header
@@ -362,3 +364,5 @@ kernel_init_acpi:
  jmp .madt_next_entry
 
 .end:
+ lea rsi, [rel kernel_init_check_name_acpi]
+ call kernel_init_check_pass

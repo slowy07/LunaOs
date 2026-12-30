@@ -13,3 +13,6 @@ kernel_init_library:
  mov rsi, kernel_init_library_file
  mov rdi, LIBRARY_BASE_address
  rep movsq
+
+ lea rsi, [rel kernel_init_check_name_library]
+ call kernel_init_check_pass

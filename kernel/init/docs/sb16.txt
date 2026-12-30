@@ -11,15 +11,23 @@ enabled.
 FLOW
 kernel_init_sb16:
   1. call driver_sb16_init to reset the DSP and check for 0xAA.
-     CF means no card answered, so init returns and leaves the selftest
-     result at its skipped marker. On success driver_sb16_present is set.
+     CF means no card answered: report the sb16 check as pass and
+     return without running the selftest. On success
+     driver_sb16_present is set.
   2. mount driver_sb16 on KERNEL_IDT_IRQ_offset + DRIVER_SB16_IRQ_number.
   3. connect DRIVER_SB16_IO_APIC_register on the I/O APIC for IRQ 5.
   4. call driver_sb16_selftest. It allocates one page, fills 4096 bytes
-     with a roughly 440 Hz square wave at 8 kHz, plays it once with a
+     with unsigned 8-bit silence (0x80) at 8 kHz, plays it once with a
      single-cycle 8-bit DMA transfer, then plays it again in auto-init
      mode for two DMA blocks.
-  5. on success the selftest releases the page and returns. On failure
-     load kernel_init_string_error_sb16 into RSI and call kernel_panic.
+  5. on success report "sb16 .... [pass]". On failure clear
+     driver_sb16_present, report "sb16 .... [fail]" with
+     kernel_init_check_fail_nonfatal using
+     kernel_init_check_reason_sb16, print the verbose reason, and wait
+     at "press any to continue" for a keypress before boot continues.
+  6. when built with -dLUNA_TEST_BOOTCHECK_FAIL, a successful selftest
+     follows the same nonfatal fail path using
+     kernel_init_check_reason_sb16_forced. This is test-only wiring for
+     the prompt path.
 
 See kernel/driver/docs/sb16.txt for the driver API and register flow.

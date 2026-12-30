@@ -4,6 +4,10 @@
  incbin "build/test/panic/bootsector"
  incbin "build/test/panic/luna_stage2"
  incbin "build/test/panic/kernel"
+%elifdef LUNA_TEST_BOOTCHECK_FAIL
+ incbin "build/test/bootcheck/bootsector"
+ incbin "build/test/bootcheck/luna_stage2"
+ incbin "build/test/bootcheck/kernel"
 %elifdef LUNA_TEST
  incbin "build/test/bootsector"
 

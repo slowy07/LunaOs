@@ -1328,7 +1328,7 @@ test_sb16_optional_state:
  mov qword [rel test_area], rdi
 
  mov rcx, STATIC_PAGE_SIZE_byte
- xor eax, eax
+ mov al, 0x80
  rep stosb
 
  mov rsi, qword [rel test_area]
@@ -1767,7 +1767,7 @@ test_vfs_builtin_files:
  repe cmpsb
  jne .fail_unlock
 
- ; /var/welcome.txt size and content match the embedded image
+ ; /var/welcome.txt size and content match the source file
  mov rcx, test_welcome_path_end - test_welcome_path
  lea rsi, [rel test_welcome_path]
  call kernel_vfs_path_resolve
@@ -1777,16 +1777,16 @@ test_vfs_builtin_files:
  test byte [rdi + KERNEL_VFS_STRUCTURE_KNOT.type], KERNEL_VFS_FILE_TYPE_regular_file
  jz .fail_unlock
 
- mov rax, kernel_init_vfs_file_welcome_end - kernel_init_vfs_file_welcome
+ mov rax, test_welcome_expected_end - test_welcome_expected
  cmp qword [rdi + KERNEL_VFS_STRUCTURE_KNOT.size], rax
  jne .fail_unlock
  mov rsi, rdi
  lea rdi, [rel test_vfs_read_buf]
  call kernel_vfs_file_read
- mov rax, kernel_init_vfs_file_welcome_end - kernel_init_vfs_file_welcome
+ mov rax, test_welcome_expected_end - test_welcome_expected
  cmp rcx, rax
  jne .fail_unlock
- lea rsi, [rel kernel_init_vfs_file_welcome]
+ lea rsi, [rel test_welcome_expected]
  lea rdi, [rel test_vfs_read_buf]
  mov rcx, rax
  repe cmpsb
@@ -2009,6 +2009,9 @@ test_hostname_expected db "vhost0", 10
 test_hostname_expected_end:
 test_welcome_path db "/var/welcome.txt"
 test_welcome_path_end:
+test_welcome_expected:
+ incbin "fs/var/welcome.txt"
+test_welcome_expected_end:
 test_bin_path db "/bin"
 test_bin_path_end:
 

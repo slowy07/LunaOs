@@ -75,8 +75,9 @@ kernel_init_ps2:
 
 .error:
  ; report the failed PS/2 controller setup and halt
- mov rsi, kernel_init_string_error_ps2
- call kernel_panic
+ lea rsi, [rel kernel_init_check_name_ps2]
+ lea rdx, [rel kernel_init_string_error_ps2]
+ call kernel_init_check_fail_fatal
 
 .done:
  ; enable the keyboard port
@@ -110,3 +111,6 @@ kernel_init_ps2:
  mov eax, KERNEL_IDT_IRQ_offset + DRIVER_PS2_KEYBOARD_IRQ_number
  mov ebx, DRIVER_PS2_KEYBOARD_IO_APIC_register
  call kernel_io_apic_connect
+
+ lea rsi, [rel kernel_init_check_name_ps2]
+ call kernel_init_check_pass

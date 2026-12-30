@@ -106,18 +106,19 @@ driver_sb16_selftest
   Output: CF set on failure; driver_sb16_selftest_result is the failing
   step or 0 on success. The skipped/no-card case leaves the result at
   0xFFFFFFFFFFFFFFFF.
-  Allocates one page with kernel_memory_alloc_page, fills it with a
-  square wave, plays it once with driver_sb16_play, plays it again with
-  driver_sb16_play_autoinit for two blocks, and releases the page
-  afterward. Failure steps: 1 allocation, 2 single-cycle playback,
-  3 release, 4 auto-init playback.
+  Allocates one page with kernel_memory_alloc_page, fills it with
+  unsigned 8-bit silence (0x80), plays it once with driver_sb16_play,
+  plays it again with driver_sb16_play_autoinit for two blocks, and
+  releases the page afterward. Failure steps: 1 allocation,
+  2 single-cycle playback, 3 release, 4 auto-init playback.
 
 BOOT VALIDATION
 Under QEMU, attach -device sb16 with the default 0x220/IRQ 5/DMA 1
 settings and an audio backend such as:
   -audiodev wav,id=aud0,path=sb16.wav -device sb16,audiodev=aud0
 With no sb16 device attached, driver_sb16_init returns CF set and boot
-continues without running the selftest. The selftest plays a 440 Hz
-square wave for one single-cycle block followed by two auto-init blocks;
-/bin/beep plays an 800 Hz square wave through the AUDIO syscall, so a
-WAV capture contains both tones.
+continues without running the selftest. When a card is present, the
+selftest plays one single-cycle block followed by two auto-init blocks
+filled with unsigned 8-bit silence (0x80), so the boot-time WAV capture
+contains only silent PCM samples. /bin/beep still plays an 800 Hz
+square wave through the AUDIO syscall after boot.

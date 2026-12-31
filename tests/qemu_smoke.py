@@ -61,6 +61,9 @@ BOOT_CHECK_PATTERN = re.compile(
 )
 BOOT_PROMPT = "press any to continue"
 BOOT_FAIL_REASON = "  reason: simulated SB16 DMA selftest failure; audio disabled."
+# QEMU before 11.2 maps unsigned 8-bit 0x80 to a constant ~255 sample DC
+# offset, while the old square-wave selftest peaked near +-16384.
+SILENCE_PEAK_LIMIT = 512
 
 PANIC_PATTERNS: tuple[str, ...] = (
     "Error:",
@@ -249,9 +252,14 @@ def validate_silence(audio_log: Path) -> list[str]:
     data_offset = data.find(b"data")
     if data_offset < 0 or data_offset + 8 >= len(data):
         return ["SB16 audio capture has no PCM data"]
-    # QEMU is terminated while idle, so ignore the unfinalized header size.
-    if any(data[data_offset + 8:]):
-        return ["SB16 boot selftest produced nonzero audio samples"]
+    # QEMU may stop while idle, so ignore the unfinalized header sizes.
+    pcm = data[data_offset + 8 :]
+    if len(pcm) % 2:
+        return ["SB16 audio capture has truncated PCM samples"]
+    for offset in range(0, len(pcm), 2):
+        sample = int.from_bytes(pcm[offset : offset + 2], "little", signed=True)
+        if abs(sample) > SILENCE_PEAK_LIMIT:
+            return ["SB16 boot selftest produced audible audio samples"]
     return []
 
 

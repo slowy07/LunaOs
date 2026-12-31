@@ -21,7 +21,7 @@ Each boot uses a temporary copy of `build/test/luna_disk_test.raw`. A variant
 passes only when all 18 boot checks report `[pass]` in order, all 21 named
 cases report pass, and no failure or panic output appears. For variants with
 an SB16, QEMU captures card output to a WAV file and the harness requires the
-boot selftest samples to be silent.
+boot selftest samples to stay within a small silence tolerance.
 
 `make test` also builds and boots two more images:
 

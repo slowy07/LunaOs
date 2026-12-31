@@ -120,5 +120,5 @@ With no sb16 device attached, driver_sb16_init returns CF set and boot
 continues without running the selftest. When a card is present, the
 selftest plays one single-cycle block followed by two auto-init blocks
 filled with unsigned 8-bit silence (0x80), so the boot-time WAV capture
-contains only silent PCM samples. /bin/beep still plays an 800 Hz
-square wave through the AUDIO syscall after boot.
+contains no tone, only a constant near-zero level. /bin/beep still plays
+an 800 Hz square wave through the AUDIO syscall after boot.

@@ -70,6 +70,11 @@ MEMORY LAYOUT
                     kernel idle code, core modules, drivers, services
              kernel_end page-aligned end of the image
 
+After init frees the .clean pages, kernel_heap_alloc can reserve free
+pages above kernel_end as page-backed heap chunks and release them when
+a chunk becomes empty. Page and heap allocators keep separate metadata
+and locks.
+
 0x00000000000FE000  KERNEL_STACK_address (8 KiB kernel stack)
 0x00000000000FF000  KERNEL_STACK_pointer (initial RSP)
 0x0000000000100000  kernel start
@@ -85,9 +90,9 @@ INCLUDED MODULES
 The kernel image pulls in:
   kernel/init.asm and kernel/init/*
   kernel/apic.asm, kernel/data.asm, kernel/exec.asm, kernel/idt.asm,
-  kernel/io_apic.asm, kernel/ipc.asm, kernel/memory.asm, kernel/page.asm,
-  kernel/panic.asm, kernel/task.asm, kernel/vfs.asm, kernel/service.asm,
-  kernel/sleep.asm, kernel/stream.asm
+  kernel/io_apic.asm, kernel/ipc.asm, kernel/memory.asm, kernel/heap.asm,
+  kernel/page.asm, kernel/panic.asm, kernel/task.asm, kernel/vfs.asm,
+  kernel/service.asm, kernel/sleep.asm, kernel/stream.asm
   kernel/driver/network/i82540em.asm, kernel/driver/pci.asm,
   kernel/driver/ps2.asm, kernel/driver/rtc.asm, kernel/driver/serial.asm,
   kernel/driver/dma.asm, kernel/driver/sb16.asm

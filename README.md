@@ -40,7 +40,7 @@ Kernel selftests boot a test-only image under QEMU:
 make test
 ```
 
-The test build writes to `build/test/`, checks that every boot reports its 18 module boot checks as `pass`, and runs 21 cases covering memory, page validation, VFS, IPC, streams, tasks, RTC, DMA, SB16, storage, networking, GDT/IDT descriptors, boot modes, PS/2 keyboard input, and PCI enumeration. A forced-failure image verifies the verbose nonfatal prompt and keypress continuation, while a panic image deliberately triggers a page fault to verify the structured kernel panic report and halt path. See [tests/README.md](tests/README.md) for the QEMU variants and serial output format.
+The test build writes to `build/test/`, checks that every boot reports its 18 module boot checks as `pass`, and runs 22 cases covering memory, heap allocation, page validation, VFS, IPC, streams, tasks, RTC, DMA, SB16, storage, networking, GDT/IDT descriptors, boot modes, PS/2 keyboard input, and PCI enumeration. A forced-failure image verifies the verbose nonfatal prompt and keypress continuation, while a panic image deliberately triggers a page fault to verify the structured kernel panic report and halt path. See [tests/README.md](tests/README.md) for the QEMU variants and serial output format.
 
 Native host tests for `kernel/library.asm` live in the sibling `LunaOs-KUnit` project. They assemble the core library with NASM and execute its routines through a small x86-64 invocation shim, without booting QEMU:
 
@@ -67,6 +67,7 @@ Module docs live in a `docs/` directory next to the code they describe.
 | `kernel/docs/init.txt` | Kernel init chain and AP boot path |
 | `kernel/docs/data.txt` | Kernel globals, GDT/TSS/IDT headers, video state |
 | `kernel/docs/panic.txt` | Kernel panic diagnostic report, state, and formatter |
+| `kernel/docs/heap.txt` | Page-backed kernel heap allocator API, layout, and locking |
 | `kernel/docs/vfs.txt` | VFS knots, path resolution, file data blocks, file ops |
 | `kernel/docs/service.txt` | Syscall classes, IDs, flags, and calling conventions |
 | `kernel/docs/exec.txt` | Process loading, address space layout, iretq frame |
@@ -94,7 +95,7 @@ The initial VFS image includes these `/bin` apps: beep, calculator, cat, console
 | Video | 32bpp LFB framebuffer with VESA resolution from the bootloader, bitmap font rendering, cursor nesting lock, and line scrolling in the terminal library |
 | Font | Terminus 6x12 bitmap glyphs in `kernel/library/font.asm`, metrics in `kernel/library/font/header.asm` |
 | Paging | Boot stage uses 2 MiB pages; the kernel uses 4-level 4 KiB page tables (PML4, PDPT, PD, PT) |
-| Memory | Bitmap physical page allocator and SIMD copy through `macro_copy` (256 B per iteration) |
+| Memory | Bitmap physical page allocator, page-backed kernel heap with coalescing, and SIMD copy through `macro_copy` (256 B per iteration) |
 | ACPI | RSDP v1/v2 detection, RSDT/XSDT support, MADT parsing for LAPIC and IO-APIC |
 | Scheduling | Round-robin scheduler on the 1024 Hz APIC timer, with per-task flags for active, closed, service, processing, secured, and thread |
 | APIC / SMP | Local APIC timer, IO-APIC routing, SMP bring-up through a real-mode trampoline, IPI startup, per-CPU GDT TSS entries |

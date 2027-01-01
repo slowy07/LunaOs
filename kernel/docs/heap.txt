@@ -1,0 +1,77 @@
+KERNEL HEAP ALLOCATOR
+File: kernel/heap.asm
+
+OVERVIEW
+kernel_heap_alloc and kernel_heap_free serve arbitrary byte-sized
+allocations above the physical page allocator. The heap owns a linked
+list of page-backed chunks; it calls kernel_memory_alloc only when no
+existing free block fits, and calls kernel_memory_release when a chunk
+becomes completely free. Physical pages and the binary memory map remain
+owned by kernel/memory.asm.
+
+API
+  kernel_heap_alloc
+    input:  rcx - requested size in bytes (must be non-zero)
+    output: CF clear, rdi - 16-byte aligned pointer
+            CF set, rax - error code
+    errors: KERNEL_ERROR_memory_invalid for a zero/overflowing request
+            KERNEL_ERROR_memory_low when no page range can be allocated
+
+  kernel_heap_free
+    input:  rdi - pointer previously returned by kernel_heap_alloc
+    output: CF clear on success, CF set for null, misaligned, interior,
+            foreign, or already-free pointers
+    All registers are preserved except RFLAGS.
+
+Both calls take kernel_heap_lock_semaphore, a macro_lock spinlock. The
+heap lock is held while calling the physical allocator, so the lock order
+is heap then physical memory. No other lock orders back into the heap.
+
+LAYOUT
+Every chunk starts on a page boundary:
+  +0x00  next    qword  next chunk in the heap list, or 0
+  +0x08  pages   qword  number of physical pages in the chunk
+  +0x10  first block header
+
+Blocks are laid out back to back and start on 16-byte boundaries:
+  +0x00  prev_size   qword  previous block size, zero for the first block
+  +0x08  size_flags  qword  block size in bytes, bit 0 is the used flag
+  +0x10  payload            returned pointer
+
+The final 16 bytes of each chunk are a sentinel block whose used flag is
+set. It stops forward coalescing at the chunk boundary and holds the
+last real block size in prev_size. Block sizes include the block header
+and are multiples of 16 bytes. A split leaves a free remainder only when
+it can hold the 32-byte minimum block (16-byte header and 16 bytes of
+payload).
+
+ALLOCATION
+The search is first-fit over chunks and blocks. A fitting free block is
+marked used; when at least 32 bytes remain, the rest becomes a new free
+block and the following block's prev_size is updated. If no block fits,
+the allocator requests ceil((aligned_size + block_header + chunk_header
++ sentinel) / page_size) contiguous pages from kernel_memory_alloc,
+builds one free block and a sentinel, and links the chunk at the head.
+The heap starts with an empty chunk list and grows lazily without an init
+step or boot check.
+
+FREE
+The pointer is validated by walking its chunk's block list and requiring
+an exact block boundary with the used flag set. The block is marked free,
+coalesced with a free following block, then coalesced with a free
+preceding block using prev_size. Prev and next block headers are updated
+so the invariant holds after each operation. If coalescing leaves one
+free block spanning the whole chunk, the chunk is unlinked and its pages
+are returned with kernel_memory_release. Payload bytes are not cleared or
+poisoned on allocation or free.
+
+STATE
+  kernel_heap_lock_semaphore  db  spinlock for chunk and block changes
+  kernel_heap_chunk_head      dq  first chunk, zero when empty
+
+TEST
+kernel/test.asm test_heap_alloc_free checks zero/overflow rejection,
+alignment, one-page chunk sharing, reuse after free, payload boundaries,
+invalid/double/interior/foreign free rejection, forward and backward
+coalescing, empty chunk page return, multi-page chunks, and non-head
+chunk removal.

@@ -58,6 +58,7 @@ CALLERS
   kernel_vfs_semaphore              kernel/vfs.asm
   kernel_task_semaphore             kernel/task.asm
   kernel_memory_lock_semaphore      kernel/memory.asm
+  kernel_heap_lock_semaphore        kernel/heap.asm
   kernel_ipc_semaphore              kernel/ipc.asm
   kernel_stream_semaphore           kernel/stream.asm
   kernel_wm_object_semaphore        kernel/service/wm/object.asm and

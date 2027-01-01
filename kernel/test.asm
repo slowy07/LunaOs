@@ -37,6 +37,7 @@ kernel_test:
  call driver_serial_send
 
  test_run test_name_memory_alloc_release, test_memory_alloc_release
+ test_run test_name_heap_alloc_free, test_heap_alloc_free
  test_run test_name_page_reserve_release, test_page_reserve_release
  test_run test_name_page_map_purge, test_page_map_purge
  test_run test_name_page_user_validate, test_page_user_validate
@@ -196,6 +197,179 @@ test_memory_alloc_release:
  call kernel_memory_alloc
  jnc .fail
 
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ sti
+ xor eax, eax
+ ret
+.fail:
+ sti
+ mov eax, 1
+ ret
+
+; kernel heap allocation, reuse, coalescing, and page return
+test_heap_alloc_free:
+ cli
+
+ mov rax, qword [rel kernel_page_free_count]
+ mov qword [rel test_free_before], rax
+
+ ; empty and overflowing requests fail without taking pages
+ xor ecx, ecx
+ call kernel_heap_alloc
+ jnc .fail
+ mov rcx, STATIC_MAX_unsigned
+ call kernel_heap_alloc
+ jnc .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; three small blocks fit in one page-backed chunk
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0xA1
+ mov byte [rdi + 0x1F], 0xA1
+
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_b], rdi
+ mov byte [rdi], 0xB2
+ mov byte [rdi + 0x1F], 0xB2
+
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_c], rdi
+ mov byte [rdi], 0xC3
+ mov byte [rdi + 0x1F], 0xC3
+
+ mov rax, qword [rel test_heap_a]
+ cmp rax, qword [rel test_heap_b]
+ je .fail
+ cmp rax, qword [rel test_heap_c]
+ je .fail
+ mov rdx, qword [rel test_heap_b]
+ cmp rdx, qword [rel test_heap_c]
+ je .fail
+
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+
+ ; a freed middle block is reused without growing the heap
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ cmp rdi, qword [rel test_heap_b]
+ jne .fail
+ mov qword [rel test_heap_b], rdi
+
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0xA1
+ jne .fail
+ cmp byte [rdi + 0x1F], 0xA1
+ jne .fail
+ mov rdi, qword [rel test_heap_c]
+ cmp byte [rdi], 0xC3
+ jne .fail
+ cmp byte [rdi + 0x1F], 0xC3
+ jne .fail
+ mov rdi, qword [rel test_heap_b]
+ mov byte [rdi], 0xB2
+
+ ; invalid, double, unaligned, and interior frees are rejected
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jnc .fail
+ mov rdi, qword [rel test_heap_a]
+ inc rdi
+ call kernel_heap_free
+ jnc .fail
+ mov rdi, qword [rel test_heap_a]
+ add rdi, 0x10
+ call kernel_heap_free
+ jnc .fail
+ xor edi, edi
+ call kernel_heap_free
+ jnc .fail
+
+ ; freeing every block coalesces the chunk and returns its page
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_c]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ mov rdi, KERNEL_BASE_address
+ call kernel_heap_free
+ jnc .fail
+
+ ; a large allocation gets its own multi-page chunk
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov ecx, 5000
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_b], rdi
+ mov byte [rdi], 0x5A
+ mov byte [rdi + 4999], 0xA5
+
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ sub rdx, 3
+ cmp rax, rdx
+ jne .fail
+
+ ; freeing the single-block chunk only returns its page
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_b]
+ cmp byte [rdi], 0x5A
+ jne .fail
+ cmp byte [rdi + 4999], 0xA5
+ jne .fail
+
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ sub rdx, 2
+ cmp rax, rdx
+ jne .fail
+
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
  mov rax, qword [rel kernel_page_free_count]
  cmp rax, qword [rel test_free_before]
  jne .fail
@@ -1974,6 +2148,7 @@ test_msg_done_passed db "LUNA_TEST_DONE passed=", 0
 test_msg_done_failed db " failed=", 0
 
 test_name_memory_alloc_release db "memory_alloc_release", 0
+test_name_heap_alloc_free db "heap_alloc_free", 0
 test_name_page_reserve_release db "page_reserve_release", 0
 test_name_page_map_purge db "page_map_purge", 0
 test_name_page_user_validate db "page_user_validate", 0
@@ -2054,6 +2229,9 @@ test_free_before dq 0
 test_reserved_before dq 0
 test_paged_before dq 0
 test_area dq 0
+test_heap_a dq 0
+test_heap_b dq 0
+test_heap_c dq 0
 test_page_table dq 0
 test_saved_cr3 dq 0
 test_task_pointer dq 0

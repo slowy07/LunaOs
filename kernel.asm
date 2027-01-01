@@ -31,6 +31,7 @@ kernel:
  %include "kernel/io_apic.asm"
  %include "kernel/ipc.asm"
  %include "kernel/memory.asm"
+ %include "kernel/heap.asm"
  %include "kernel/page.asm"
  %include "kernel/panic.asm"
  %include "kernel/task.asm"

@@ -13,6 +13,7 @@ from pathlib import Path
 
 EXPECTED_CASES: tuple[str, ...] = (
     "memory_alloc_release",
+    "heap_alloc_free",
     "page_reserve_release",
     "page_map_purge",
     "page_user_validate",

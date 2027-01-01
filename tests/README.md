@@ -18,7 +18,7 @@ first service and emits `LUNA_TEST_BEGIN`, one `LUNA_TEST_PASS <case>` or
 - `sb16_no_net_32m`: SB16 present, no NIC, 32 MiB RAM
 
 Each boot uses a temporary copy of `build/test/luna_disk_test.raw`. A variant
-passes only when all 18 boot checks report `[pass]` in order, all 21 named
+passes only when all 18 boot checks report `[pass]` in order, all 22 named
 cases report pass, and no failure or panic output appears. For variants with
 an SB16, QEMU captures card output to a WAV file and the harness requires the
 boot selftest samples to stay within a small silence tolerance.
@@ -30,7 +30,7 @@ boot selftest samples to stay within a small silence tolerance.
   nonfatal failure path, reporting `sb16 .... [fail]`, a verbose reason
   line, and `press any to continue`. The harness waits at the prompt without
   selftest output, sends `sendkey a` over the QEMU monitor, then requires
-  the other 17 checks to pass and all 21 selftest cases to complete.
+  the other 17 checks to pass and all 22 selftest cases to complete.
 - `build/test/panic/luna_disk_test.raw` is built with
   `-dLUNA_TEST_PANIC`. Its test service reads an unmapped address to raise a
   real page fault. The harness requires all boot checks to pass, exactly one

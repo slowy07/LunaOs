@@ -21,3 +21,4 @@ KERNEL_ERROR_memory_low equ 0x0001
 KERNEL_ERROR_vfs_file_not_found equ 0x0002
 KERNEL_ERROR_vfs_file_read equ 0x0003
 KERNEL_ERROR_vfs_file_not_directory equ 0x0004
+KERNEL_ERROR_memory_invalid equ 0x0005

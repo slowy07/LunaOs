@@ -79,6 +79,130 @@ kernel_test:
 
 kernel_test_end:
 
+TEST_SMP_HEAP_ITERATIONS equ 256
+TEST_SMP_ATOMIC_PAGES equ 4
+TEST_SMP_ATOMIC_ROUNDS equ 64
+
+; AP-side allocator contention worker for the SMP selftest variant.
+; Runs with interrupts disabled and never enters the task scheduler.
+kernel_test_smp_worker:
+ cld
+ mov qword [rel test_smp_ready], 1
+.wait_start:
+ cmp qword [rel test_smp_start], 0
+ je .wait_start
+
+ mov qword [rel test_smp_running], 1
+ xor r15d, r15d
+.stress_loop:
+ ; vary heap sizes to force splits, coalescing, and page return
+ mov eax, r15d
+ and eax, 3
+ mov ecx, 0x20
+ cmp eax, 1
+ jne .size_2
+ mov ecx, 0x300
+.size_2:
+ cmp eax, 2
+ jne .size_3
+ mov ecx, 0x1100
+.size_3:
+ cmp eax, 3
+ jne .size_ready
+ mov ecx, 0x40
+.size_ready:
+ call kernel_heap_alloc
+ jc .stress_fail
+ mov rbx, rdi
+ mov r12, rcx
+
+ mov eax, r15d
+ and eax, 0x1F
+ add al, 0x40
+ mov r14b, al
+ mov rdi, rbx
+ mov rcx, r12
+ mov al, r14b
+ rep stosb
+ mov rdi, rbx
+ mov rcx, r12
+ mov al, r14b
+ cmp al, al
+ repe scasb
+ jne .stress_fail
+
+ mov rdi, rbx
+ call kernel_heap_free
+ jc .stress_fail
+
+ ; direct page allocation can reuse pages just released by the heap
+ mov ecx, 1
+ xor ebp, ebp
+ call kernel_memory_alloc
+ jc .stress_fail
+ mov rbx, rdi
+
+ mov eax, r15d
+ and eax, 0x1F
+ add al, 0xC0
+ mov r14b, al
+ mov rdi, rbx
+ mov rcx, STATIC_PAGE_SIZE_byte
+ mov al, r14b
+ rep stosb
+ mov rdi, rbx
+ mov rcx, STATIC_PAGE_SIZE_byte
+ mov al, r14b
+ cmp al, al
+ repe scasb
+ jne .stress_fail
+
+ mov rdi, rbx
+ call kernel_memory_release_page
+ jc .stress_fail
+
+ inc r15
+ inc qword [rel test_smp_worker_count]
+ cmp qword [rel test_smp_stop], 0
+ je .stress_loop
+
+ mov qword [rel test_smp_done], 1
+ cmp qword [rel test_smp_fail], 0
+ jne .halt
+ cmp qword [rel test_smp_abort], 0
+ jne .halt
+
+ ; both CPUs attempt to release the same range each round
+ mov r15d, 1
+.atomic_round:
+ cmp r15d, TEST_SMP_ATOMIC_ROUNDS
+ ja .atomic_done
+ mov qword [rel test_smp_worker_ready], r15
+.wait_bsp_ready:
+ cmp qword [rel test_smp_abort], 0
+ jne .halt
+ cmp qword [rel test_smp_bsp_ready], r15
+ jne .wait_bsp_ready
+ mov rdi, qword [rel test_smp_range]
+ mov ecx, TEST_SMP_ATOMIC_PAGES
+ call kernel_memory_release
+ setc al
+ movzx eax, al
+ mov qword [rel test_smp_worker_cf], rax
+ mov qword [rel test_smp_worker_done], r15
+ inc r15d
+ jmp .atomic_round
+.atomic_done:
+ mov qword [rel test_smp_finish], 1
+.halt:
+ cli
+ hlt
+ jmp .halt
+.stress_fail:
+ mov qword [rel test_smp_fail], 1
+ mov qword [rel test_smp_done], 1
+ jmp .halt
+
 ; input:
 ;	rax - value 0..99
 test_print_uint:
@@ -120,12 +244,64 @@ test_print_uint:
  pop rax
  ret
 
+; input:
+;	rdi - page-aligned physical address
+; output:
+;	rsi - bitmap qword containing the page bit
+;	rdx - bit index inside the qword
+test_memory_bitmap_entry:
+ push rax
+ push rcx
+
+ mov rax, rdi
+ sub rax, KERNEL_BASE_address
+ shr rax, STATIC_PAGE_SIZE_shift
+ mov rdx, rax
+
+ shr rax, STATIC_MULTIPLE_BY_64_shift
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ mov rsi, qword [rel kernel_memory_map_address]
+ add rsi, rax
+
+ and edx, STATIC_QWORD_SIZE_byte * 8 - 1
+
+ pop rcx
+ pop rax
+ ret
+
 ; memory allocator and release validation
 test_memory_alloc_release:
  cli
 
+ ; free bitmap bits match the free and reserved counters
+ mov rcx, qword [rel kernel_page_total_count]
+ mov rsi, qword [rel kernel_memory_map_address]
+ xor r8d, r8d
+ xor r9d, r9d
+.count_free:
+ bt qword [rsi], r9
+ jnc .next_free
+ inc r8
+.next_free:
+ inc r9
+ cmp r9, rcx
+ jb .count_free
+ mov rax, qword [rel kernel_page_free_count]
+ add rax, qword [rel kernel_page_reserved_count]
+ cmp r8, rax
+ jne .fail
+
  mov rax, qword [rel kernel_page_free_count]
  mov qword [rel test_free_before], rax
+
+ ; a zero-page release is a successful no-op
+ xor ecx, ecx
+ xor edi, edi
+ call kernel_memory_release
+ jc .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
 
  ; allocate four contiguous pages
  mov rcx, 4
@@ -190,6 +366,37 @@ test_memory_alloc_release:
  call kernel_memory_release
  jnc .fail
 
+ ; a range containing a free page fails atomically
+ mov rcx, 2
+ xor ebp, ebp
+ call kernel_memory_alloc
+ jc .fail
+ mov qword [rel test_area], rdi
+
+ lea rdi, [rdi + STATIC_PAGE_SIZE_byte]
+ call kernel_memory_release_page
+ jc .fail
+
+ mov rdi, qword [rel test_area]
+ mov rcx, 2
+ call kernel_memory_release
+ jnc .fail
+
+ ; only the separately released page is free so far
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+
+ ; the first page is untouched and can still be released
+ mov rdi, qword [rel test_area]
+ call kernel_memory_release_page
+ jc .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
  ; requesting more pages than available fails cleanly
  mov rcx, qword [rel kernel_page_free_count]
  inc rcx
@@ -216,15 +423,51 @@ test_heap_alloc_free:
  mov rax, qword [rel kernel_page_free_count]
  mov qword [rel test_free_before], rax
 
- ; empty and overflowing requests fail without taking pages
+ ; the heap starts empty
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+
+ ; zero and overflowing requests fail with the invalid error
  xor ecx, ecx
  call kernel_heap_alloc
  jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
  mov rcx, STATIC_MAX_unsigned
  call kernel_heap_alloc
  jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
+ mov rcx, STATIC_MAX_unsigned - 0x0F
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
+ mov rcx, STATIC_MAX_unsigned - 0x100F
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
  mov rax, qword [rel kernel_page_free_count]
  cmp rax, qword [rel test_free_before]
+ jne .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+
+ ; a request larger than RAM fails with memory_low and leaks nothing
+ mov ecx, 0x40000000
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_low
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
  jne .fail
 
  ; three small blocks fit in one page-backed chunk
@@ -310,15 +553,334 @@ test_heap_alloc_free:
  add rdi, 0x10
  call kernel_heap_free
  jnc .fail
+ mov rdi, qword [rel test_heap_a]
+ sub rdi, 0x10
+ call kernel_heap_free
+ jnc .fail
+ mov rdi, qword [rel test_heap_a]
+ sub rdi, 0x20
+ call kernel_heap_free
+ jnc .fail
  xor edi, edi
  call kernel_heap_free
  jnc .fail
+
+ ; failed frees leave live blocks and accounting intact
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0xA1
+ jne .fail
+ cmp byte [rdi + 0x1F], 0xA1
+ jne .fail
+ mov rdi, qword [rel test_heap_c]
+ cmp byte [rdi], 0xC3
+ jne .fail
+ cmp byte [rdi + 0x1F], 0xC3
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
 
  ; freeing every block coalesces the chunk and returns its page
  mov rdi, qword [rel test_heap_a]
  call kernel_heap_free
  jc .fail
  mov rdi, qword [rel test_heap_c]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; one-byte, unaligned, and 16-byte requests round to minimum blocks
+ mov ecx, 0x01
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0xA6
+
+ mov ecx, 0x0F
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_b], rdi
+ mov byte [rdi], 0xB7
+ mov byte [rdi + 0x0E], 0xB7
+
+ mov ecx, 0x11
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_c], rdi
+ mov byte [rdi], 0xC8
+ mov byte [rdi + 0x10], 0xC8
+
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0xA6
+ jne .fail
+ mov rdi, qword [rel test_heap_b]
+ cmp byte [rdi], 0xB7
+ jne .fail
+ cmp byte [rdi + 0x0E], 0xB7
+ jne .fail
+ mov rdi, qword [rel test_heap_c]
+ cmp byte [rdi], 0xC8
+ jne .fail
+ cmp byte [rdi + 0x10], 0xC8
+ jne .fail
+
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_c]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; a 32-byte remainder is kept and reused without another page
+ mov ecx, 0xFB0
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0x19
+ mov byte [rdi + 0xFAF], 0x19
+
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_b], rdi
+ mov byte [rdi], 0x2A
+ mov byte [rdi + 0x0F], 0x2A
+
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0x19
+ jne .fail
+ cmp byte [rdi + 0xFAF], 0x19
+ jne .fail
+ mov rdi, qword [rel test_heap_b]
+ cmp byte [rdi], 0x2A
+ jne .fail
+ cmp byte [rdi + 0x0F], 0x2A
+ jne .fail
+
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; a 16-byte remainder cannot form a block, so the tail is absorbed
+ mov ecx, 0xFC0
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0x3B
+ mov byte [rdi + 0xFBF], 0x3B
+
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_b], rdi
+ mov byte [rdi], 0x4C
+ mov byte [rdi + 0x0F], 0x4C
+
+ ; no free block remains, so the second allocation took a fresh page
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ sub rdx, 2
+ cmp rax, rdx
+ jne .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ je .fail
+
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0x3B
+ jne .fail
+ cmp byte [rdi + 0xFBF], 0x3B
+ jne .fail
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; freeing a block between two free neighbors merges both sides
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_b], rdi
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_c], rdi
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_c]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ je .fail
+
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; a stale pointer inside a backward-merged free block is rejected
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_b], rdi
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_c], rdi
+
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_c]
+ call kernel_heap_free
+ jc .fail
+
+ mov rdi, qword [rel test_heap_c]
+ call kernel_heap_free
+ jnc .fail
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jnc .fail
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; a smaller request splits a freed block and reuses its remainder
+ mov ecx, 0x80
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_b], rdi
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ cmp rdi, qword [rel test_heap_a]
+ jne .fail
+ mov qword [rel test_heap_c], rdi
+ mov byte [rdi], 0x5D
+ mov byte [rdi + 0x1F], 0x5D
+
+ mov ecx, 0x50
+ call kernel_heap_alloc
+ jc .fail
+ test rdi, 0x0F
+ jnz .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0x6E
+ mov byte [rdi + 0x4F], 0x6E
+
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+
+ mov rdi, qword [rel test_heap_c]
+ cmp byte [rdi], 0x5D
+ jne .fail
+ cmp byte [rdi + 0x1F], 0x5D
+ jne .fail
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0x6E
+ jne .fail
+ cmp byte [rdi + 0x4F], 0x6E
+ jne .fail
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_c]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_b]
  call kernel_heap_free
  jc .fail
  cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
@@ -351,7 +913,7 @@ test_heap_alloc_free:
  cmp rax, rdx
  jne .fail
 
- ; freeing the single-block chunk only returns its page
+ ; freeing the older chunk returns only that chunk's page
  mov rdi, qword [rel test_heap_a]
  call kernel_heap_free
  jc .fail
@@ -373,6 +935,637 @@ test_heap_alloc_free:
  mov rax, qword [rel kernel_page_free_count]
  cmp rax, qword [rel test_free_before]
  jne .fail
+
+ ; freeing the head chunk keeps its successor linked
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0x7C
+ mov byte [rdi + 0x1F], 0x7C
+ mov ecx, 5000
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_b], rdi
+ mov byte [rdi], 0x8D
+ mov byte [rdi + 4999], 0x8D
+
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ je .fail
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0x7C
+ jne .fail
+ cmp byte [rdi + 0x1F], 0x7C
+ jne .fail
+
+ ; the surviving chunk serves a small allocation without a new page
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_c], rdi
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+
+ mov rdi, qword [rel test_heap_c]
+ call kernel_heap_free
+ jc .fail
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; repeated full-chunk allocate/free cycles keep accounting stable
+ mov ebp, 16
+.stress_alloc:
+ mov ecx, 0x30
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0x5A
+ mov byte [rdi + 0x2F], 0xA5
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ dec ebp
+ jnz .stress_alloc
+
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; successful allocation preserves all registers except rax and rdi
+ mov rbx, 0x22
+ mov rdx, 0x44
+ mov rsi, 0x55
+ mov rbp, 0x66
+ mov r8, 0x77
+ mov r9, 0x88
+ mov r10, 0x99
+ mov r11, 0xAA
+ mov r12, 0xBB
+ mov r13, 0xCC
+ mov r14, 0xDD
+ mov r15, 0xEE
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ cmp rbx, 0x22
+ jne .fail
+ cmp rcx, 0x20
+ jne .fail
+ cmp rdx, 0x44
+ jne .fail
+ cmp rsi, 0x55
+ jne .fail
+ cmp rbp, 0x66
+ jne .fail
+ cmp r8, 0x77
+ jne .fail
+ cmp r9, 0x88
+ jne .fail
+ cmp r10, 0x99
+ jne .fail
+ cmp r11, 0xAA
+ jne .fail
+ cmp r12, 0xBB
+ jne .fail
+ cmp r13, 0xCC
+ jne .fail
+ cmp r14, 0xDD
+ jne .fail
+ cmp r15, 0xEE
+ jne .fail
+
+ ; free preserves every general purpose register
+ mov rax, 0x11
+ mov rbx, 0x22
+ mov rcx, 0x33
+ mov rdx, 0x44
+ mov rsi, 0x55
+ mov rbp, 0x66
+ mov r8, 0x77
+ mov r9, 0x88
+ mov r10, 0x99
+ mov r11, 0xAA
+ mov r12, 0xBB
+ mov r13, 0xCC
+ mov r14, 0xDD
+ mov r15, 0xEE
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp rax, 0x11
+ jne .fail
+ cmp rbx, 0x22
+ jne .fail
+ cmp rcx, 0x33
+ jne .fail
+ cmp rdx, 0x44
+ jne .fail
+ cmp rsi, 0x55
+ jne .fail
+ cmp rbp, 0x66
+ jne .fail
+ cmp rdi, qword [rel test_heap_a]
+ jne .fail
+ cmp r8, 0x77
+ jne .fail
+ cmp r9, 0x88
+ jne .fail
+ cmp r10, 0x99
+ jne .fail
+ cmp r11, 0xAA
+ jne .fail
+ cmp r12, 0xBB
+ jne .fail
+ cmp r13, 0xCC
+ jne .fail
+ cmp r14, 0xDD
+ jne .fail
+ cmp r15, 0xEE
+ jne .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; failed growth with an existing chunk leaves it intact
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0x6B
+ mov byte [rdi + 0x1F], 0x6B
+
+ mov ecx, 0x40000000
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_low
+ jne .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ je .fail
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0x6B
+ jne .fail
+ cmp byte [rdi + 0x1F], 0x6B
+ jne .fail
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; failed whole-chunk release relinks a head chunk unchanged
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0x7C
+ mov byte [rdi + 0x1F], 0x7C
+
+ mov rdi, qword [rel test_heap_a]
+ sub rdi, KERNEL_HEAP_BLOCK_HEADER_byte + KERNEL_HEAP_CHUNK_HEADER_byte
+ call test_memory_bitmap_entry
+ lock bts qword [rsi], rdx
+ jc .fail
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jnc .fail
+ mov rax, qword [rel test_heap_a]
+ sub rax, KERNEL_HEAP_BLOCK_HEADER_byte + KERNEL_HEAP_CHUNK_HEADER_byte
+ cmp qword [rel kernel_heap_chunk_head], rax
+ jne .fail
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0x7C
+ jne .fail
+ cmp byte [rdi + 0x1F], 0x7C
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+
+ mov rdi, qword [rel test_heap_a]
+ sub rdi, KERNEL_HEAP_BLOCK_HEADER_byte + KERNEL_HEAP_CHUNK_HEADER_byte
+ call test_memory_bitmap_entry
+ lock btr qword [rsi], rdx
+ jnc .fail
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; failed whole-chunk release relinks a non-head chunk unchanged
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov byte [rdi], 0x8D
+ mov byte [rdi + 0x1F], 0x8D
+
+ mov ecx, 5000
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_b], rdi
+ mov byte [rdi], 0x9E
+ mov byte [rdi + 4999], 0x9E
+
+ mov rax, qword [rel test_heap_a]
+ sub rax, KERNEL_HEAP_BLOCK_HEADER_byte + KERNEL_HEAP_CHUNK_HEADER_byte
+ mov rdx, qword [rel kernel_heap_chunk_head]
+ cmp qword [rdx], rax
+ jne .fail
+
+ mov rdi, rax
+ call test_memory_bitmap_entry
+ lock bts qword [rsi], rdx
+ jc .fail
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jnc .fail
+ mov rax, qword [rel test_heap_a]
+ sub rax, KERNEL_HEAP_BLOCK_HEADER_byte + KERNEL_HEAP_CHUNK_HEADER_byte
+ mov rdx, qword [rel kernel_heap_chunk_head]
+ cmp qword [rdx], rax
+ jne .fail
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0x8D
+ jne .fail
+ cmp byte [rdi + 0x1F], 0x8D
+ jne .fail
+ mov rdi, qword [rel test_heap_b]
+ cmp byte [rdi], 0x9E
+ jne .fail
+ cmp byte [rdi + 4999], 0x9E
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ sub rdx, 3
+ cmp rax, rdx
+ jne .fail
+
+ mov rax, qword [rel test_heap_a]
+ sub rax, KERNEL_HEAP_BLOCK_HEADER_byte + KERNEL_HEAP_CHUNK_HEADER_byte
+ mov rdi, rax
+ call test_memory_bitmap_entry
+ lock btr qword [rsi], rdx
+ jnc .fail
+
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ mov rdx, qword [rel kernel_heap_chunk_head]
+ test rdx, rdx
+ jz .fail
+ cmp qword [rdx], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ sub rdx, 2
+ cmp rax, rdx
+ jne .fail
+
+ mov rdi, qword [rel test_heap_b]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; malformed heap metadata is rejected without hanging or mutating state
+ mov ecx, 0x20
+ call kernel_heap_alloc
+ jc .fail
+ mov qword [rel test_heap_a], rdi
+ mov rdx, rdi
+ sub rdx, KERNEL_HEAP_BLOCK_HEADER_byte + KERNEL_HEAP_CHUNK_HEADER_byte
+ mov qword [rel test_heap_chunk], rdx
+ mov byte [rdi], 0xE1
+
+ ; a zero block size must not loop or write outside the chunk
+ lea rsi, [rdi - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rsi + STATIC_QWORD_SIZE_byte]
+ mov qword [rel test_heap_saved], rax
+ mov qword [rsi + STATIC_QWORD_SIZE_byte], 0
+
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jnc .fail
+
+ mov rdi, qword [rel test_heap_a]
+ cmp byte [rdi], 0xE1
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ mov rdx, qword [rel test_free_before]
+ dec rdx
+ cmp rax, rdx
+ jne .fail
+ mov rax, qword [rel test_heap_chunk]
+ cmp qword [rel kernel_heap_chunk_head], rax
+ jne .fail
+ lea rsi, [rdi - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rel test_heap_saved]
+ mov qword [rsi + STATIC_QWORD_SIZE_byte], rax
+
+ ; invalid chunk page counts are rejected
+ mov r8, qword [rel test_heap_chunk]
+ mov rax, qword [r8 + STATIC_QWORD_SIZE_byte]
+ mov qword [rel test_heap_saved], rax
+ mov qword [r8 + STATIC_QWORD_SIZE_byte], 0
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
+ mov r8, qword [rel test_heap_chunk]
+ mov rax, qword [rel kernel_page_total_count]
+ inc rax
+ mov qword [r8 + STATIC_QWORD_SIZE_byte], rax
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
+ mov r8, qword [rel test_heap_chunk]
+ mov rax, qword [rel test_heap_saved]
+ mov qword [r8 + STATIC_QWORD_SIZE_byte], rax
+
+ ; cyclic and misaligned next pointers are rejected
+ mov r8, qword [rel test_heap_chunk]
+ mov rax, qword [r8]
+ mov qword [rel test_heap_saved], rax
+ mov qword [r8], r8
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
+ mov r8, qword [rel test_heap_chunk]
+ lea rax, [r8 + 1]
+ mov qword [r8], rax
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
+ mov r8, qword [rel test_heap_chunk]
+ mov rax, qword [rel test_heap_saved]
+ mov qword [r8], rax
+
+ ; a mismatched previous-block size is rejected
+ mov rdi, qword [rel test_heap_a]
+ lea rsi, [rdi - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rsi]
+ mov qword [rel test_heap_saved], rax
+ mov qword [rsi], 0x10
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jnc .fail
+
+ mov rdi, qword [rel test_heap_a]
+ lea rsi, [rdi - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rel test_heap_saved]
+ mov qword [rsi], rax
+
+ ; a corrupted sentinel is rejected
+ mov r8, qword [rel test_heap_chunk]
+ lea rsi, [r8 + STATIC_PAGE_SIZE_byte - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rsi + STATIC_QWORD_SIZE_byte]
+ mov qword [rel test_heap_saved], rax
+ mov qword [rsi + STATIC_QWORD_SIZE_byte], 0
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+ mov r8, qword [rel test_heap_chunk]
+ lea rsi, [r8 + STATIC_PAGE_SIZE_byte - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rel test_heap_saved]
+ mov qword [rsi + STATIC_QWORD_SIZE_byte], rax
+
+ mov rax, qword [rsi]
+ mov qword [rel test_heap_saved], rax
+ mov qword [rsi], 0
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+ mov r8, qword [rel test_heap_chunk]
+ lea rsi, [r8 + STATIC_PAGE_SIZE_byte - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rel test_heap_saved]
+ mov qword [rsi], rax
+
+ ; a zero-sized free block is rejected before carving can use it
+ mov rdi, qword [rel test_heap_a]
+ lea rsi, [rdi - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rsi + STATIC_QWORD_SIZE_byte]
+ and rax, ~(KERNEL_HEAP_ALIGNMENT_byte - 1)
+ add rsi, rax
+ mov rax, qword [rsi + STATIC_QWORD_SIZE_byte]
+ mov qword [rel test_heap_saved], rax
+ mov qword [rsi + STATIC_QWORD_SIZE_byte], 0
+ mov ecx, 0x10
+ call kernel_heap_alloc
+ jnc .fail
+ cmp rax, KERNEL_ERROR_memory_invalid
+ jne .fail
+
+ mov rdi, qword [rel test_heap_a]
+ lea rsi, [rdi - KERNEL_HEAP_BLOCK_HEADER_byte]
+ mov rax, qword [rsi + STATIC_QWORD_SIZE_byte]
+ and rax, ~(KERNEL_HEAP_ALIGNMENT_byte - 1)
+ add rsi, rax
+ mov rax, qword [rel test_heap_saved]
+ mov qword [rsi + STATIC_QWORD_SIZE_byte], rax
+
+ ; a pointer to the sentinel is not a valid allocation
+ mov rdi, qword [rel test_heap_chunk]
+ add rdi, STATIC_PAGE_SIZE_byte
+ call kernel_heap_free
+ jnc .fail
+
+ ; restored metadata frees cleanly
+ mov rdi, qword [rel test_heap_a]
+ call kernel_heap_free
+ jc .fail
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+
+ ; on SMP test boots, contend the allocator with the AP worker
+ cmp word [rel kernel_apic_count], 1
+ jbe .smp_done
+ cld
+.wait_smp_ready:
+ cmp qword [rel test_smp_ready], 0
+ je .wait_smp_ready
+ mov qword [rel test_smp_start], 1
+.wait_smp_running:
+ cmp qword [rel test_smp_running], 0
+ je .wait_smp_running
+
+ mov r15d, TEST_SMP_HEAP_ITERATIONS
+.smp_heap_loop:
+ mov eax, r15d
+ and eax, 3
+ mov ecx, 0x20
+ cmp eax, 1
+ jne .smp_size_2
+ mov ecx, 0x300
+.smp_size_2:
+ cmp eax, 2
+ jne .smp_size_3
+ mov ecx, 0x1100
+.smp_size_3:
+ cmp eax, 3
+ jne .smp_size_ready
+ mov ecx, 0x40
+.smp_size_ready:
+ call kernel_heap_alloc
+ jc .smp_abort
+ mov rbx, rdi
+ mov r12, rcx
+
+ mov eax, r15d
+ and eax, 0x1F
+ add al, 0x80
+ mov r14b, al
+ mov rdi, rbx
+ mov rcx, r12
+ mov al, r14b
+ rep stosb
+ mov rdi, rbx
+ mov rcx, r12
+ mov al, r14b
+ cmp al, al
+ repe scasb
+ jne .smp_abort
+
+ mov rdi, rbx
+ call kernel_heap_free
+ jc .smp_abort
+ dec r15d
+ jnz .smp_heap_loop
+
+ mov qword [rel test_smp_stop], 1
+.wait_smp_done:
+ cmp qword [rel test_smp_done], 0
+ je .wait_smp_done
+ cmp qword [rel test_smp_fail], 0
+ jne .smp_abort
+ cmp qword [rel test_smp_worker_count], 0
+ je .smp_abort
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .smp_abort
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .smp_abort
+
+ ; both CPUs race the same range release each round
+ mov r15d, 1
+.smp_atomic_round:
+ cmp r15d, TEST_SMP_ATOMIC_ROUNDS
+ ja .smp_atomic_done
+ mov ecx, TEST_SMP_ATOMIC_PAGES
+ xor ebp, ebp
+ call kernel_memory_alloc
+ jc .smp_abort
+ mov qword [rel test_smp_range], rdi
+ mov qword [rel test_smp_bsp_ready], r15
+.wait_smp_worker_ready:
+ cmp qword [rel test_smp_worker_ready], r15
+ jne .wait_smp_worker_ready
+ mov rdi, qword [rel test_smp_range]
+ mov ecx, TEST_SMP_ATOMIC_PAGES
+ call kernel_memory_release
+ setc al
+ movzx eax, al
+ mov r14d, eax
+.wait_smp_worker_done:
+ cmp qword [rel test_smp_worker_done], r15
+ jne .wait_smp_worker_done
+ mov rax, qword [rel test_smp_worker_cf]
+ add rax, r14
+ cmp rax, 1
+ jne .smp_abort
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .smp_abort
+ inc r15d
+ jmp .smp_atomic_round
+.smp_atomic_done:
+.wait_smp_finish:
+ cmp qword [rel test_smp_finish], 0
+ je .wait_smp_finish
+ cmp qword [rel kernel_heap_chunk_head], STATIC_EMPTY
+ jne .fail
+ mov rax, qword [rel kernel_page_free_count]
+ cmp rax, qword [rel test_free_before]
+ jne .fail
+ jmp .smp_done
+.smp_abort:
+ mov qword [rel test_smp_abort], 1
+ mov qword [rel test_smp_stop], 1
+.wait_smp_abort_done:
+ cmp qword [rel test_smp_done], 0
+ je .wait_smp_abort_done
+ jmp .fail
+.smp_done:
 
  sti
  xor eax, eax
@@ -2226,12 +3419,28 @@ test_ipc_recv:
 
  align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
 test_free_before dq 0
+test_smp_ready dq 0
+test_smp_start dq 0
+test_smp_running dq 0
+test_smp_stop dq 0
+test_smp_done dq 0
+test_smp_fail dq 0
+test_smp_abort dq 0
+test_smp_worker_count dq 0
+test_smp_range dq 0
+test_smp_bsp_ready dq 0
+test_smp_worker_ready dq 0
+test_smp_worker_done dq 0
+test_smp_worker_cf dq 0
+test_smp_finish dq 0
 test_reserved_before dq 0
 test_paged_before dq 0
 test_area dq 0
 test_heap_a dq 0
 test_heap_b dq 0
 test_heap_c dq 0
+test_heap_chunk dq 0
+test_heap_saved dq 0
 test_page_table dq 0
 test_saved_cr3 dq 0
 test_task_pointer dq 0

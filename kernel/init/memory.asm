@@ -41,9 +41,9 @@ kernel_init_memory:
  ; save the address of the kernel binary memory map
  mov qword [rel kernel_memory_map_address], rdi
 
- ; turn the number of pages into "sets" of 8 bits
- shr rcx, STATIC_DIVIDE_BY_8_shift ; in this case we can lose up to 7 pages
- ; used to simplify the code
+ ; round the bitmap up to cover every page, including a partial final byte
+ add rcx, STATIC_QWORD_SIZE_byte - 1
+ shr rcx, STATIC_DIVIDE_BY_8_shift
 
  ; save the number of pages
  push rcx
@@ -73,3 +73,6 @@ kernel_init_memory:
  mov rcx, rdi
  mov rsi, qword [rel kernel_memory_map_address]
  call kernel_memory_secure
+
+ ; the kernel image and bitmap pages are not free
+ lock sub qword [rel kernel_page_free_count], rdi

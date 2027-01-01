@@ -15,17 +15,24 @@ API
     output: CF clear, rdi - 16-byte aligned pointer
             CF set, rax - error code
     errors: KERNEL_ERROR_memory_invalid for a zero/overflowing request
+            or malformed heap metadata
             KERNEL_ERROR_memory_low when no page range can be allocated
 
   kernel_heap_free
     input:  rdi - pointer previously returned by kernel_heap_alloc
     output: CF clear on success, CF set for null, misaligned, interior,
-            foreign, or already-free pointers
+            foreign, already-free pointers, or malformed heap metadata
     All registers are preserved except RFLAGS.
 
 Both calls take kernel_heap_lock_semaphore, a macro_lock spinlock. The
 heap lock is held while calling the physical allocator, so the lock order
 is heap then physical memory. No other lock orders back into the heap.
+Every traversed chunk is validated before use: the chunk pointer and page
+range must be inside physical memory, the next pointer must be within the
+map and not self-referential, block sizes must fit before the sentinel,
+prev_size must match the preceding block, adjacent free blocks are
+rejected, and chunk traversal is bounded. Malformed metadata returns an
+error instead of hanging or writing outside the chunk.
 
 LAYOUT
 Every chunk starts on a page boundary:
@@ -57,21 +64,43 @@ step or boot check.
 
 FREE
 The pointer is validated by walking its chunk's block list and requiring
-an exact block boundary with the used flag set. The block is marked free,
-coalesced with a free following block, then coalesced with a free
-preceding block using prev_size. Prev and next block headers are updated
-so the invariant holds after each operation. If coalescing leaves one
-free block spanning the whole chunk, the chunk is unlinked and its pages
-are returned with kernel_memory_release. Payload bytes are not cleared or
-poisoned on allocation or free.
+an exact block boundary with the used flag set. Merge sizes for free
+neighbors are computed before metadata is changed. If coalescing would
+leave one free block spanning the whole chunk, the chunk is unlinked
+first using its saved next pointer, then its pages are returned with
+kernel_memory_release; a failed release re-links the unchanged chunk.
+Otherwise the merged free block header and following prev_size are
+written so the invariant holds after each operation. Released chunk
+pages are never read or written after the page allocator gets them.
+kernel_memory_release checks every page in the range under one physical
+lock before marking any bitmap bit, so a failed range release changes
+nothing. A zero-page release is a successful no-op. Payload bytes are not
+cleared or poisoned on allocation or free.
 
 STATE
   kernel_heap_lock_semaphore  db  spinlock for chunk and block changes
   kernel_heap_chunk_head      dq  first chunk, zero when empty
 
 TEST
-kernel/test.asm test_heap_alloc_free checks zero/overflow rejection,
-alignment, one-page chunk sharing, reuse after free, payload boundaries,
-invalid/double/interior/foreign free rejection, forward and backward
-coalescing, empty chunk page return, multi-page chunks, and non-head
-chunk removal.
+kernel/test.asm test_heap_alloc_free checks invalid request error codes,
+alignment and rounded sizes, one-page chunk sharing, reuse after free,
+32-byte split remainder and 16-byte whole-block absorption, payload
+boundaries, invalid/double/interior/foreign/sentinel free rejection,
+forward, backward, and both-side coalescing, stale merged-pointer
+rejection, empty chunk page return, multi-page chunks, head and non-head
+chunk removal with surviving chunks, repeated allocate/free cycles,
+register preservation, failed growth with an existing chunk, failed
+whole-chunk release rollback for head and non-head chunks, and safe
+rejection of malformed block sizes, prev_size, sentinel fields, chunk
+page counts, and next pointers. test_memory_alloc_release checks the
+free bitmap against the free and reserved counters, zero-page release,
+and atomic range release by rejecting a range that contains an
+already-free page without touching the allocated page. When the kernel
+reports more than one CPU, test_heap_alloc_free also starts the AP
+kernel_test_smp_worker: both CPUs concurrently allocate, fill, verify,
+and free heap blocks and direct physical pages while releases can return
+pages for immediate reuse, then both CPUs race kernel_memory_release on
+the same page range and exactly one must succeed. Most QEMU selftest
+variants boot with -smp 1; the smp_2cpu_16m variant boots with -smp 2 to
+run this contention phase, while the heap and physical-memory lock order
+stays heap then physical memory.

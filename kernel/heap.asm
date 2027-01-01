@@ -9,11 +9,110 @@ KERNEL_HEAP_ALIGNMENT_byte equ 0x10
 KERNEL_HEAP_CHUNK_HEADER_byte equ 0x10
 KERNEL_HEAP_BLOCK_HEADER_byte equ 0x10
 KERNEL_HEAP_BLOCK_MINIMUM_byte equ KERNEL_HEAP_BLOCK_HEADER_byte * 0x02
+KERNEL_HEAP_SENTINEL_SIZE_flags equ KERNEL_HEAP_BLOCK_HEADER_byte | 1
 
 kernel_heap_lock_semaphore db STATIC_FALSE
 
  align STATIC_QWORD_SIZE_byte, db STATIC_NOTHING
 kernel_heap_chunk_head dq STATIC_EMPTY
+
+; input:
+;	r8 - chunk pointer
+; output:
+;	CF clear, r9 - first block header, r10 - sentinel header
+;	CF set when the chunk or its block chain is malformed
+;	clobbers rax, rbx, rcx, rdx, rsi, r9, r10, r11
+kernel_heap_chunk_validate:
+ test r8, STATIC_PAGE_SIZE_byte - 1
+ jnz .invalid
+
+ mov rax, r8
+ sub rax, KERNEL_BASE_address
+ jc .invalid
+ shr rax, STATIC_PAGE_SIZE_shift
+ cmp rax, qword [rel kernel_page_total_count]
+ jae .invalid
+
+ mov rcx, qword [r8 + STATIC_QWORD_SIZE_byte]
+ test rcx, rcx
+ jz .invalid
+ mov rdx, rax
+ add rdx, rcx
+ jc .invalid
+ cmp rdx, qword [rel kernel_page_total_count]
+ ja .invalid
+
+ mov rdx, qword [r8]
+ test rdx, rdx
+ jz .next_valid
+ test rdx, STATIC_PAGE_SIZE_byte - 1
+ jnz .invalid
+ mov rsi, rdx
+ sub rsi, KERNEL_BASE_address
+ jc .invalid
+ shr rsi, STATIC_PAGE_SIZE_shift
+ cmp rsi, qword [rel kernel_page_total_count]
+ jae .invalid
+ cmp rdx, r8
+ je .invalid
+
+.next_valid:
+ mov r10, rcx
+ shl r10, STATIC_MULTIPLE_BY_PAGE_shift
+ mov rdx, r8
+ add rdx, r10
+ jc .invalid
+ lea r10, [r8 + r10 - KERNEL_HEAP_BLOCK_HEADER_byte]
+ lea r9, [r8 + KERNEL_HEAP_CHUNK_HEADER_byte]
+
+ xor ebx, ebx
+ xor r11d, r11d
+.block_loop:
+ cmp r9, r10
+ je .sentinel
+ ja .invalid
+
+ mov rax, qword [r9 + STATIC_QWORD_SIZE_byte]
+ test al, 0x0E
+ jnz .invalid
+ mov rcx, rax
+ and rcx, ~(KERNEL_HEAP_ALIGNMENT_byte - 1)
+ cmp rcx, KERNEL_HEAP_BLOCK_MINIMUM_byte
+ jb .invalid
+ cmp qword [r9], rbx
+ jne .invalid
+ mov rdx, r10
+ sub rdx, r9
+ cmp rcx, rdx
+ ja .invalid
+
+ test al, 1
+ jnz .used_block
+ test r11d, 1
+ jnz .invalid
+ mov r11d, 1
+ jmp .next_block
+.used_block:
+ xor r11d, r11d
+.next_block:
+ mov rbx, rcx
+ add r9, rcx
+ jmp .block_loop
+
+.sentinel:
+ cmp qword [r10], rbx
+ jne .invalid
+ cmp qword [r10 + STATIC_QWORD_SIZE_byte], KERNEL_HEAP_SENTINEL_SIZE_flags
+ jne .invalid
+ lea r9, [r8 + KERNEL_HEAP_CHUNK_HEADER_byte]
+ clc
+ ret
+
+.invalid:
+ stc
+ ret
+
+ macro_debug "kernel_heap_chunk_validate"
 
 ; input:
 ;	rcx - requested size in bytes
@@ -60,15 +159,18 @@ kernel_heap_alloc:
  macro_lock kernel_heap_lock_semaphore, 0
 
  ; find the first free block that fits
+ xor ebp, ebp
  mov r8, qword [rel kernel_heap_chunk_head]
 .chunk_search:
  test r8, r8
  jz .new_chunk
 
- lea r9, [r8 + KERNEL_HEAP_CHUNK_HEADER_byte]
- mov r10, qword [r8 + STATIC_QWORD_SIZE_byte]
- shl r10, STATIC_MULTIPLE_BY_PAGE_shift
- lea r10, [r8 + r10 - KERNEL_HEAP_BLOCK_HEADER_byte]
+ inc rbp
+ cmp rbp, qword [rel kernel_page_total_count]
+ ja .invalid_locked
+
+ call kernel_heap_chunk_validate
+ jc .invalid_locked
 
 .block_search:
  cmp r9, r10
@@ -151,6 +253,9 @@ kernel_heap_alloc:
  stc
  jmp .restore
 
+.invalid_locked:
+ macro_unlock kernel_heap_lock_semaphore, 0
+
 .invalid:
  mov rax, KERNEL_ERROR_memory_invalid
  stc
@@ -207,15 +312,18 @@ kernel_heap_free:
  lea r14, [rdi - KERNEL_HEAP_BLOCK_HEADER_byte]
  mov r8, qword [rel kernel_heap_chunk_head]
  xor r13d, r13d
+ xor ebp, ebp
 
 .chunk_search:
  test r8, r8
  jz .invalid_locked
 
- mov r10, qword [r8 + STATIC_QWORD_SIZE_byte]
- shl r10, STATIC_MULTIPLE_BY_PAGE_shift
- lea r9, [r8 + KERNEL_HEAP_CHUNK_HEADER_byte]
- lea r10, [r8 + r10 - KERNEL_HEAP_BLOCK_HEADER_byte]
+ inc rbp
+ cmp rbp, qword [rel kernel_page_total_count]
+ ja .invalid_locked
+
+ call kernel_heap_chunk_validate
+ jc .invalid_locked
 
  cmp r14, r9
  jb .next_chunk
@@ -246,62 +354,69 @@ kernel_heap_free:
  mov r12, rax
  and r12, ~(KERNEL_HEAP_ALIGNMENT_byte - 1)
 
- ; mark the block free
- mov qword [r11 + STATIC_QWORD_SIZE_byte], r12
-
- ; merge with the following free block
+ ; size the merged block before changing any metadata
  lea rdx, [r11 + r12]
- mov rax, qword [rdx + STATIC_QWORD_SIZE_byte]
- test al, 1
- jnz .next_merged
- and rax, ~(KERNEL_HEAP_ALIGNMENT_byte - 1)
- add r12, rax
- mov qword [r11 + STATIC_QWORD_SIZE_byte], r12
+ mov rsi, qword [rdx + STATIC_QWORD_SIZE_byte]
+ test sil, 1
+ jnz .forward_sized
+ and rsi, ~(KERNEL_HEAP_ALIGNMENT_byte - 1)
+ add r12, rsi
+.forward_sized:
 
-.next_merged:
- lea rdx, [r11 + r12]
- mov qword [rdx], r12
-
- ; merge with the preceding free block
  mov rax, qword [r11]
  test rax, rax
- jz .previous_merged
- mov rsi, r11
- sub rsi, rax
- mov rbx, qword [rsi + STATIC_QWORD_SIZE_byte]
- test bl, 1
- jnz .previous_merged
- and rbx, ~(KERNEL_HEAP_ALIGNMENT_byte - 1)
- add r12, rbx
- mov r11, rsi
- mov qword [r11 + STATIC_QWORD_SIZE_byte], r12
- lea rdx, [r11 + r12]
- mov qword [rdx], r12
+ jz .backward_sized
+ mov rdx, r11
+ sub rdx, rax
+ mov rsi, qword [rdx + STATIC_QWORD_SIZE_byte]
+ test sil, 1
+ jnz .backward_sized
+ and rsi, ~(KERNEL_HEAP_ALIGNMENT_byte - 1)
+ add r12, rsi
+ mov r11, rdx
 
-.previous_merged:
+.backward_sized:
  ; release the chunk when every block in it is free
- lea r9, [r8 + KERNEL_HEAP_CHUNK_HEADER_byte]
- cmp r11, r9
- jne .success_locked
- mov rax, qword [r8 + STATIC_QWORD_SIZE_byte]
- shl rax, STATIC_MULTIPLE_BY_PAGE_shift
- sub rax, KERNEL_HEAP_CHUNK_HEADER_byte + KERNEL_HEAP_BLOCK_HEADER_byte
- cmp r12, rax
- jne .success_locked
+ lea rax, [r8 + KERNEL_HEAP_CHUNK_HEADER_byte]
+ cmp r11, rax
+ jne .commit_free
+ lea rdx, [r11 + r12]
+ cmp rdx, r10
+ jne .commit_free
 
- mov rdi, r8
- mov rcx, qword [r8 + STATIC_QWORD_SIZE_byte]
- call kernel_memory_release
- jc .invalid_locked
-
+ ; unlink before returning the pages, since another CPU could allocate
+ ; and overwrite the chunk as soon as the page allocator releases them
  mov rax, qword [r8]
  test r13, r13
  jz .unlink_head
  mov qword [r13], rax
- jmp .success_locked
+ jmp .release_chunk
 
 .unlink_head:
  mov qword [rel kernel_heap_chunk_head], rax
+
+.release_chunk:
+ mov rcx, qword [r8 + STATIC_QWORD_SIZE_byte]
+ mov rdi, r8
+ call kernel_memory_release
+ jc .relink_chunk
+ jmp .success_locked
+
+.relink_chunk:
+ test r13, r13
+ jz .relink_head
+ mov qword [r13], r8
+ jmp .invalid_locked
+
+.relink_head:
+ mov qword [rel kernel_heap_chunk_head], r8
+ jmp .invalid_locked
+
+.commit_free:
+ ; write the merged free block and update the following prev_size
+ mov qword [r11 + STATIC_QWORD_SIZE_byte], r12
+ lea rdx, [r11 + r12]
+ mov qword [rdx], r12
 
 .success_locked:
  macro_unlock kernel_heap_lock_semaphore, 0

@@ -280,7 +280,12 @@ kernel_memory_release:
  ; preserve the original registers
  push rax
  push rcx
+ push rdx
+ push rsi
  push rdi
+ push r8
+ push r9
+ push r10
 
  test rcx, rcx
  jz .done
@@ -292,33 +297,71 @@ kernel_memory_release:
  sub rax, KERNEL_BASE_address
  jc .error
  shr rax, STATIC_PAGE_SIZE_shift
+ mov r8, rax
  add rax, rcx
  jc .error
  cmp rax, qword [rel kernel_page_total_count]
  ja .error
+ mov r10, rcx
 
-.loop:
- ; release the first page
- call kernel_memory_release_page
- jc .error
+ ; keep the range check and bitmap update in one critical section
+ macro_lock kernel_memory_lock_semaphore, 0
+ mov rsi, qword [rel kernel_memory_map_address]
 
- ; move the pointer to the next page
- add rdi, STATIC_PAGE_SIZE_byte
-
- ;	any pages left to release?
+ ; reject the whole range before changing any bitmap bit
+ mov r9, r8
+ mov rcx, r10
+.check:
+ mov rax, r9
+ shr rax, STATIC_MULTIPLE_BY_64_shift
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rax, rsi
+ mov rdx, r9
+ and edx, STATIC_QWORD_SIZE_byte * 8 - 1
+ bt qword [rax], rdx
+ jc .already_free_locked
+ inc r9
  dec rcx
- jnz .loop ;	yes
+ jnz .check
 
-.done:
+ ; release all pages only after every page passed the check
+ mov r9, r8
+ mov rcx, r10
+.release:
+ mov rax, r9
+ shr rax, STATIC_MULTIPLE_BY_64_shift
+ shl rax, STATIC_MULTIPLE_BY_8_shift
+ add rax, rsi
+ mov rdx, r9
+ and edx, STATIC_QWORD_SIZE_byte * 8 - 1
+ lock bts qword [rax], rdx
+ inc r9
+ dec rcx
+ jnz .release
+
+ lock add qword [rel kernel_page_free_count], r10
+ macro_unlock kernel_memory_lock_semaphore, 0
  clc
  jmp .restore
 
+.already_free_locked:
+ macro_unlock kernel_memory_lock_semaphore, 0
+
 .error:
  stc
+ jmp .restore
+
+.done:
+ clc
 
 .restore:
  ; restore the original registers
+ pop r10
+ pop r9
+ pop r8
  pop rdi
+ pop rsi
+ pop rdx
  pop rcx
  pop rax
 

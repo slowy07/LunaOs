@@ -11,17 +11,21 @@ first service and emits `LUNA_TEST_BEGIN`, one `LUNA_TEST_PASS <case>` or
 `LUNA_TEST_FAIL <case>` line per case, and
 `LUNA_TEST_DONE passed=<n> failed=<n>` on COM1.
 
-`tests/qemu_smoke.py` runs the same image under three variants:
+`tests/qemu_smoke.py` runs the same image under four variants:
 
-- `sb16_net_16m`: SB16 and e1000 present, 16 MiB RAM
-- `no_sb16_no_net_16m`: no SB16 or NIC, 16 MiB RAM
-- `sb16_no_net_32m`: SB16 present, no NIC, 32 MiB RAM
+- `sb16_net_16m`: SB16 and e1000 present, 16 MiB RAM, 1 CPU
+- `no_sb16_no_net_16m`: no SB16 or NIC, 16 MiB RAM, 1 CPU
+- `sb16_no_net_32m`: SB16 present, no NIC, 32 MiB RAM, 1 CPU
+- `smp_2cpu_16m`: SB16 and e1000 present, 16 MiB RAM, 2 CPUs
 
 Each boot uses a temporary copy of `build/test/luna_disk_test.raw`. A variant
 passes only when all 18 boot checks report `[pass]` in order, all 22 named
 cases report pass, and no failure or panic output appears. For variants with
 an SB16, QEMU captures card output to a WAV file and the harness requires the
-boot selftest samples to stay within a small silence tolerance.
+boot selftest samples to stay within a small silence tolerance. In the
+`smp_2cpu_16m` variant the AP enters `kernel_test_smp_worker` instead of the
+task scheduler; the `heap_alloc_free` case uses it to run concurrent heap and
+physical-page allocation traffic and to race whole-range releases.
 
 `make test` also builds and boots two more images:
 

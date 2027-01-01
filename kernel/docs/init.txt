@@ -135,7 +135,8 @@ jump and runs kernel/init/ap.asm:
   - switch CR3 to its own PML4 and load KERNEL_STACK_pointer
   - call kernel_init_apic, clear DF, and find its active task slot
   - increment kernel_init_ap_count
-  - jump to kernel_task.ap_entry
+  - jump to kernel_task.ap_entry (LUNA_TEST builds jump to
+    kernel_test_smp_worker so the SMP selftest controls the AP)
 
 ERROR HANDLING
 Fatal init errors route through kernel_init_check_fail_fatal, which

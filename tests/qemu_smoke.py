@@ -92,12 +92,14 @@ class Variant:
     memory_mib: int
     sb16: bool
     nic: bool
+    cpus: int = 1
 
 
 VARIANTS: tuple[Variant, ...] = (
     Variant("sb16_net_16m", 16, True, True),
     Variant("no_sb16_no_net_16m", 16, False, False),
     Variant("sb16_no_net_32m", 32, True, False),
+    Variant("smp_2cpu_16m", 16, True, True, 2),
 )
 
 
@@ -114,7 +116,7 @@ def build_command(
         "-monitor", "stdio" if monitor else "none",
         "-no-reboot",
         "-m", str(variant.memory_mib),
-        "-smp", "1",
+        "-smp", str(variant.cpus),
         "-rtc", "base=localtime",
         "-drive", f"file={disk},media=disk,format=raw",
         "-serial", f"file:{serial_log}",

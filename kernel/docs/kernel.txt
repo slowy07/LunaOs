@@ -70,6 +70,10 @@ MEMORY LAYOUT
                     kernel idle code, core modules, drivers, services
              kernel_end page-aligned end of the image
 
+The physical page bitmap has one bit per page and rounds its byte count up
+so a partial final byte is covered. Init marks the kernel image and bitmap
+pages used and subtracts them from kernel_page_free_count.
+
 After init frees the .clean pages, kernel_heap_alloc can reserve free
 pages above kernel_end as page-backed heap chunks and release them when
 a chunk becomes empty. Page and heap allocators keep separate metadata

@@ -184,6 +184,9 @@ kernel_task:
  cli
  cld
  lock inc word [rel kernel_init_ap_count]
+%ifdef LUNA_TEST
+ jmp kernel_test_smp_worker
+%endif
  call kernel_apic_id_get
  mov r8, rax
  mov r9, qword [rel kernel_task_active_list]
